@@ -6,7 +6,8 @@ import type { Caso, Intervencao, Trecho } from './caso.ts';
 import type { SituacaoUc } from './uc.ts';
 import type { Arvore } from './arvores.ts';
 import type { Bloco, Documento, Texto } from './docx.ts';
-import { finalidadePadrao, metrosDaRede, postesNovos, type DadosObra, type Empresa, type Imagem, type Responsavel } from './obra.ts';
+import { finalidadePadrao, inicioFimDaRede, metrosDaRede, postesNovos, type DadosObra, type Empresa, type Imagem, type Responsavel } from './obra.ts';
+import { qtdTexto, type ItemGom } from './gom.ts';
 import { semAcento } from './areas.ts';
 import { redeNova } from './rede.ts';
 import { G } from './geom.ts';
@@ -36,7 +37,7 @@ const preencher = (rotulo: string): string => `[PREENCHER: ${rotulo}]`;
 const ou = (valor: string, rotulo: string): string => valor.trim() || preencher(rotulo);
 const lista = (itens: string[]): string => (itens.length <= 1 ? itens.join('') : `${itens.slice(0, -1).join(', ')} e ${itens[itens.length - 1]}`);
 const troca = (modelo: string, v: Record<string, string>): string => modelo.replace(/\{(\w+)\}/g, (m, k: string) => v[k] ?? m);
-const m2Texto = (m2: number): string => m2.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+export const m2Texto = (m2: number): string => m2.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 const quantos = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`;
 
 // separa as marcas [PREENCHER: ...] e [COLAR DO GOM] num pedaço próprio, com fundo amarelo
@@ -55,7 +56,7 @@ const dataBr = (iso: string): string => {
 };
 const soma = (m: Record<TipoRede, number>): number => TIPOS.reduce((s, t) => s + Math.round(m[t]), 0);
 
-function fechado(anel: Pt[]): Pt[] {
+export function fechado(anel: Pt[]): Pt[] {
   const p = anel[0], u = anel[anel.length - 1];
   return p[0] === u[0] && p[1] === u[1] ? anel : [...anel, p];
 }
@@ -66,6 +67,11 @@ function ehSeuma(e: EntradaMemorial, municipio: string): boolean {
   const areas = [...e.caso.intervencoes.map((iv) => iv.area), ...e.caso.proximas.map((p) => p.area), ...(e.uc?.dentro ?? [])];
   return areas.some((a) => [a.nome, ...('pasta' in a ? a.pasta : [])].some((s) => semAcento(s).includes('MACROZONA')));
 }
+
+/** Polígonos de limpeza com 3 pontos ou mais; os menores não têm área e ficam fora de tudo. */
+export const limpezasValidas = (limpeza: Pt[][]): Pt[][] => limpeza.filter((l) => l.length >= 3);
+/** Soma da área dos polígonos de limpeza, em m². */
+export const m2DaLimpeza = (limpezas: Pt[][]): number => limpezas.reduce((s, l) => s + G.area(G.poligono([fechado(l)])), 0);
 
 function figura(f: Figura, e: EntradaMemorial): Bloco {
   return { t: 'figura', numero: f.numero, legenda: f.legenda, imagem: e.imagens[f.numero] ?? null };
@@ -177,14 +183,14 @@ export function montarMemorial(e: EntradaMemorial): Documento {
   // sem poste novo, não se escreve frase de 0 postes
   const nPostes = postesNovos(e.rede);
   if (nPostes > 0) b.push(par(troca(T.postes, { n: String(nPostes), lista: tiposPoste.length ? lista(tiposPoste) : preencher('postes por altura e daN') })));
-  const numerados = e.rede.postes.filter((p) => p.novo && p.numero?.trim())
-    .sort((a, c) => a.numero!.trim().localeCompare(c.numero!.trim(), 'pt-BR', { numeric: true }));
   // início e fim só existem com vão novo (obra só de poste não tem "rede" para começar e terminar)
   if (redeNova(e.rede).length > 0) {
-    if (numerados.length) {
-      const ini = numerados[0];
-      const fim = numerados[numerados.length - 1];
-      b.push(par(troca(T.inicioFim, { ini: ini.numero!.trim(), coordIni: coordTexto(ini.ponto), fim: fim.numero!.trim(), coordFim: coordTexto(fim.ponto) })));
+    const inicioFim = inicioFimDaRede(e.rede);
+    if (inicioFim) {
+      const { ini, fim } = inicioFim;
+      b.push(par(ini.numero?.trim() && fim.numero?.trim()
+        ? troca(T.inicioFim, { ini: ini.numero.trim(), coordIni: coordTexto(ini.ponto), fim: fim.numero.trim(), coordFim: coordTexto(fim.ponto) })
+        : troca(T.inicioFimSemNumero, { tipoIni: ini.novo ? 'novo' : 'existente', coordIni: coordTexto(ini.ponto), tipoFim: fim.novo ? 'novo' : 'existente', coordFim: coordTexto(fim.ponto) })));
     } else b.push(par(T.inicioFimVazio));
   }
 
@@ -201,8 +207,8 @@ export function montarMemorial(e: EntradaMemorial): Documento {
     })));
   }
   if (e.arvores.some((a) => semAcento(a.especie).includes('CARNAUBA'))) b.push(par(T.carnauba));
-  const limpezas = e.limpeza.filter((l) => l.length >= 3);
-  const m2Limpeza = limpezas.reduce((s, l) => s + G.area(G.poligono([fechado(l)])), 0);
+  const limpezas = limpezasValidas(e.limpeza);
+  const m2Limpeza = m2DaLimpeza(limpezas);
   if (limpezas.length) {
     const pred = { arbustiva: 'arbustiva', arborea: 'arbórea', 'mista-arbustiva': 'mista, com mais arbustos', 'mista-arborea': 'mista, com mais árvores' };
     b.push(par(troca(T.comLimpeza, {
@@ -246,12 +252,27 @@ export function montarMemorial(e: EntradaMemorial): Documento {
     ],
   });
 
-  // 10. relação de materiais: 4 tabelas para colar do GOM
+  // 10. relação de materiais: 4 tabelas, do orçamento do GOM quando ele foi solto; senão para colar
   b.push(secao(T.secaoMateriais));
-  b.push({ t: 'paragrafo', textos: [{ texto: T.materiaisNota, amarelo: true }] });
-  for (const titulo of ['Estruturas a implantar', 'Materiais a implantar', 'Estruturas a retirar', 'Materiais a retirar']) {
+  const gom = d.gom;
+  b.push({ t: 'paragrafo', textos: [gom ? { texto: T.materiaisGom } : { texto: T.materiaisNota, amarelo: true }] });
+  const tabelaGom = (itens: ItemGom[], apartado: 1 | 3, comUnidade: boolean): Texto[][][] => {
+    const linhas = itens.filter((i) => i.apartado === apartado).map((i): Texto[][] => [
+      [{ texto: i.codigo }], [{ texto: i.descricao }],
+      [{ texto: comUnidade && i.unidade ? `${qtdTexto(i.quantidade)} ${i.unidade}` : qtdTexto(i.quantidade) }],
+    ]);
+    return linhas.length ? linhas : [[[{ texto: T.semItensGom }], [], []]];
+  };
+  const tabelas: [string, ItemGom[] | null, 1 | 3, boolean][] = [
+    ['Estruturas a implantar', gom?.estruturas ?? null, 1, false], ['Materiais a implantar', gom?.materiais ?? null, 1, true],
+    ['Estruturas a retirar', gom?.estruturas ?? null, 3, false], ['Materiais a retirar', gom?.materiais ?? null, 3, true],
+  ];
+  for (const [titulo, itens, apartado, comUnidade] of tabelas) {
     b.push({ t: 'paragrafo', textos: [{ texto: titulo, negrito: true }] });
-    b.push({ t: 'tabela', cabecalho: ['Código', 'Descrição', 'Quantidade'], linhas: [[[{ texto: T.colarGom, amarelo: true }], [], []]] });
+    b.push({
+      t: 'tabela', cabecalho: ['Código', 'Descrição', 'Quantidade'],
+      linhas: itens ? tabelaGom(itens, apartado, comUnidade) : [[[{ texto: T.colarGom, amarelo: true }], [], []]],
+    });
   }
 
   // 11. Fortaleza (SEUMA)

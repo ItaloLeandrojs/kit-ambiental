@@ -9,7 +9,7 @@ import { postesNovos, type Imagem, type Responsavel } from '../src/nucleo/obra.t
 import type { AreaProtegida, BaseAreas } from '../src/nucleo/areas.ts';
 import type { Pt } from '../src/nucleo/tipos.ts';
 import { TEXTOS_ESTADO_KIT } from '../src/regras/textos-memorial.ts';
-import { lerPdfNoNode } from './ajuda/pdf-simples.ts';
+import { lerItensNoNode, lerPdfNoNode } from './ajuda/pdf-simples.ts';
 import { planilhaInventada } from './ajuda/planilha-inventada.ts';
 import { textoDoDocx } from '../src/nucleo/docx.ts';
 import { montarZip } from '../src/nucleo/zip.ts';
@@ -58,7 +58,7 @@ async function montar(arquivo: Uint8Array | null = obra(), armazem?: Armazem) {
   base = criarEstado({ lerAreas: async () => BASE, armazem });
   await base.carregarKmz(bytesDe('x'), 'Areas_Rev1.kmz');
   if (arquivo) await base.carregarProjeto(arquivo, 'obra.dxf', OS);
-  kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, armazem });
+  kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode, armazem });
   criarPainelKit(raiz, kit, base, { salvar: (nome, conteudo) => { salvos.push({ nome, conteudo }); }, topo });
 }
 
@@ -95,15 +95,15 @@ beforeEach(() => {
 });
 
 describe('painel da Parte 2: numeração e travas', () => {
-  it('os passos 5a, 5b, 6a e 7 entram na numeração e o 8 é o conferir', async () => {
+  it('os passos 5a, 5b, 6a, 6b e 7 entram na numeração e o 8 é o conferir', async () => {
     await montar();
-    expect([...raiz.querySelectorAll('details.passo')].map((d) => d.getAttribute('data-passo'))).toEqual(['1', '2', '3', '4', '5', '5a', '5b', '6', '6a', '7', '8']);
+    expect([...raiz.querySelectorAll('details.passo')].map((d) => d.getAttribute('data-passo'))).toEqual(['1', '2', '3', '4', '5', '5a', '5b', '6', '6a', '6b', '7', '8']);
     expect(passo('8').textContent).toContain('Conferir um zip');
   });
 
   it('sem caso os passos 5a a 7 ficam travados; o 8 abre', async () => {
     await montar(null);
-    for (const id of ['5a', '5b', '6', '6a', '7']) expect(passo(id).classList.contains('bloqueado')).toBe(true);
+    for (const id of ['5a', '5b', '6', '6a', '6b', '7']) expect(passo(id).classList.contains('bloqueado')).toBe(true);
     expect(passo('6').querySelector('button')).toBeNull();
     expect(abrir('8').hasAttribute('open')).toBe(true);
   });
@@ -274,6 +274,24 @@ describe('painel da Parte 2: 7 montar o kit', () => {
     expect(r.querySelector('summary small')!.textContent).toBe('2 arquivos soltos · 0 sem papel');
     expect(r.textContent).toContain('Todos os arquivos têm papel');
   });
+
+  it('"tirar" tira do kit um arquivo solto por engano, com ou sem papel', async () => {
+    await montar();
+    const p = abrir('7');
+    escolherArquivos(p.querySelector<HTMLInputElement>('input[type="file"]')!, [
+      { nome: 'desenho final.dwg', bytes: new Uint8Array([1]) },
+      { nome: 'ART contrato.pdf', bytes: new Uint8Array([1]) },
+    ]);
+    await esperar();
+    const q = passo('7');
+    q.querySelector<HTMLButtonElement>('button[aria-label="Tirar desenho final.dwg do kit"]')!.click();
+    const r = passo('7');
+    expect(kit.ler().soltos.map((s) => s.nome)).toEqual(['ART contrato.pdf']);
+    expect(r.querySelector('.sem-papel')).toBeNull();
+    expect(r.querySelector('summary small')!.textContent).toBe('1 arquivo solto · 0 sem papel');
+    r.querySelector<HTMLButtonElement>('button[aria-label="Tirar ART contrato.pdf do kit"]')!.click();
+    expect(kit.ler().soltos).toEqual([]);
+  });
 });
 
 describe('painel da Parte 2: caso salvo no topo', () => {
@@ -421,5 +439,112 @@ describe('painel da Parte 2: correções da rodada 1', () => {
     const p7 = abrir('7');
     expect(p7.querySelector('details.secao[data-secao="reconhecidos"]')!.hasAttribute('open')).toBe(false);
     expect([...p7.querySelectorAll(':scope .corpo > .lista > .solto .orig')].map((x) => x.textContent)).not.toContain('desenho final.dwg');
+  });
+});
+
+describe('painel da Parte 2: 5b Orçamento do GOM', { timeout: 30000 }, () => {
+  const gomFicticio = () => new Uint8Array(readFileSync(resolve(__dirname, 'dados/gom-ficticio.xls')));
+  const secaoGom = () => abrir('5b').querySelector<HTMLElement>('details.secao[data-secao="gom"]')!;
+  const entradaGom = () => secaoGom().querySelector<HTMLInputElement>('input[type="file"]')!;
+  const soltarGom = async (bytes: Uint8Array = gomFicticio(), nome = 'gom.xls') => {
+    escolherArquivos(entradaGom(), [{ nome, bytes }]);
+    await esperar();
+  };
+  const notasGom = () => [...abrir('5b').querySelectorAll('.nota')].filter((n) => n.textContent!.includes('veio do GOM'));
+  const notaDe = (chave: string) => abrir('5b').querySelector(`#${CSS.escape(chave)}`)!.closest('.cx')!.querySelector('.nota');
+
+  it('a seção Orçamento do GOM é a primeira do 5b e, sem relatório, pede o .xls sem travar nada', async () => {
+    await montar();
+    const secoes = [...abrir('5b').querySelectorAll('details.secao')];
+    expect(secoes[0].getAttribute('data-secao')).toBe('gom');
+    expect(secoes[0].querySelector('summary')!.textContent).toContain('Orçamento do GOM');
+    expect(secoes[0].querySelector('.pilula')!.textContent).toBe('sem relatório');
+    expect(secoes[0].querySelector('.pilula')!.classList.contains('am')).toBe(true);
+    expect(entradaGom().getAttribute('aria-label')).toBeTruthy();
+    expect(secoes[0].textContent).toContain('Solte o Relatório de Gestão da Obra');
+    // a seção de baixo continua sendo a que abre sozinha
+    expect(secoes[1].hasAttribute('open')).toBe(true);
+    expect(notasGom()).toHaveLength(0);
+  });
+
+  it('soltar o fictício mostra o resumo com a OS e as notas "veio do GOM"', async () => {
+    await montar();
+    await soltarGom();
+    const s = secaoGom();
+    expect(s.textContent).toContain('gom.xls');
+    expect(s.querySelector('summary small')!.textContent).toMatch(/^OS 0000000001 · \d+ estruturas? e \d+ materiais? a implantar · \d+ a retirar$/);
+    expect(s.querySelector('.pilula')!.classList.contains('ok')).toBe(true);
+    expect(botao(s, 'trocar o relatório do GOM')).toBeTruthy();
+    expect(botao(s, 'tirar o relatório do GOM')).toBeTruthy();
+    expect(notaDe('rede.caboMT')!.textContent).toContain('veio do GOM');
+    expect(abrir('5b').querySelector('[aria-labelledby="rot-postes"]')!.closest('.cx')!.textContent).toContain('veio do GOM');
+    expect(notaDe('retirada.postes')!.textContent).toContain('veio do GOM');
+    expect(abrir('5b').querySelector('details[data-secao="retirada"]')!.textContent).toContain('Os metros de rede a retirar não vêm no relatório do GOM: digite.');
+  });
+
+  it('editar o cabo tira a nota só dele', async () => {
+    await montar();
+    await soltarGom();
+    const cabo = abrir('5b').querySelector<HTMLInputElement>('input[data-foco="rede.caboMT"]')!;
+    cabo.value = 'outro cabo';
+    cabo.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(notaDe('rede.caboMT')).toBeNull();
+    expect(notaDe('retirada.postes')!.textContent).toContain('veio do GOM');
+    expect(abrir('5b').querySelector('[aria-labelledby="rot-postes"]')!.closest('.cx')!.textContent).toContain('veio do GOM');
+  });
+
+  it('sem cabo nem poste no relatório, não há nota "veio do GOM" ao lado de campo vazio', async () => {
+    await montar();
+    await soltarGom();
+    kit.mudarDados((d) => { d.gom!.materiais = []; d.rede.caboMT = ''; d.rede.caboBT = ''; d.rede.postes = []; d.retirada.postes = 0; });
+    expect(notaDe('rede.caboMT')?.textContent ?? '').not.toContain('veio do GOM');
+    expect(abrir('5b').querySelector('[aria-labelledby="rot-postes"]')!.closest('.cx')!.textContent).not.toContain('veio do GOM');
+    expect(notaDe('retirada.postes')!.textContent).toContain('veio do GOM');
+  });
+
+  it('trocar o relatório abre o seletor; tirar o relatório volta para a área de soltar', async () => {
+    await montar();
+    await soltarGom();
+    const entrada = secaoGom().querySelector<HTMLInputElement>('input[type="file"]')!;
+    let aberto = 0;
+    entrada.click = () => { aberto++; };
+    botao(secaoGom(), 'trocar o relatório do GOM').click();
+    expect(aberto).toBe(1);
+    botao(secaoGom(), 'tirar o relatório do GOM').click();
+    expect(kit.ler().dados.gom).toBeNull();
+    expect(secaoGom().querySelector('.pilula')!.textContent).toBe('sem relatório');
+    expect(secaoGom().querySelector('label.soltar')).toBeTruthy();
+    expect(notasGom()).toHaveLength(0);
+  });
+
+  it('arquivo que não é o relatório mostra o erro com role="alert"', async () => {
+    await montar();
+    await soltarGom(new TextEncoder().encode('<html><body>nada</body></html>'), 'x.xls');
+    const erro = secaoGom().querySelector('.erro')!;
+    expect(erro.getAttribute('role')).toBe('alert');
+    expect(erro.textContent).toBeTruthy();
+    expect(kit.ler().dados.gom).toBeNull();
+  });
+
+  it('relatório de outra OS mostra GOM_OUTRA_OS dentro da seção, em vermelho', async () => {
+    await montar();
+    await base.carregarProjeto(obra(), 'obra.dxf', '0000000002');
+    await soltarGom();
+    const s = secaoGom();
+    expect([...s.querySelectorAll('.aviso .cod')].map((c) => c.textContent)).toContain('GOM_OUTRA_OS');
+    expect(s.querySelector('.aviso.vermelho')!.getAttribute('role')).toBe('alert');
+    expect(s.querySelector('.aviso h2')!.textContent).not.toBe('Pare e confira');
+    expect(s.querySelector('.aviso')!.textContent).toContain('Por que importa');
+    expect(s.querySelector('.pilula')!.classList.contains('verm')).toBe(true);
+    // e não aparece solto no alto do 5b
+    expect([...abrir('5b').querySelectorAll('.aviso .cod')].filter((c) => c.textContent === 'GOM_OUTRA_OS')).toHaveLength(1);
+  });
+
+  it('6: a ajuda do memorial diz de onde vem a tabela de materiais', async () => {
+    await montar();
+    expect(abrir('6').textContent).toContain('A tabela de materiais sai em amarelo');
+    await soltarGom();
+    expect(abrir('6').textContent).toContain('A tabela de materiais já vem do orçamento do GOM.');
+    expect(abrir('6').textContent).not.toContain('sai em amarelo');
   });
 });

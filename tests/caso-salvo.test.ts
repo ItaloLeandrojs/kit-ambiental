@@ -28,6 +28,14 @@ describe('caso salvo', () => {
     expect(volta.dados.tipoAgua[3]).toBe('rio');
   });
 
+  it('o orçamento do GOM vai e volta igual, com versao 1', () => {
+    const c = exemplo();
+    c.dados.gom = { nome: 'r.xls', os: '0000000001', estruturas: [{ apartado: 1, codigo: 'A', descricao: 'B', quantidade: 3, unidade: null }], materiais: [{ apartado: 3, codigo: 'C', descricao: 'D', quantidade: 2.5, unidade: 'KG' }] };
+    const volta = lerCasoSalvo(gravarCasoSalvo(c));
+    expect(volta.versao).toBe(1);
+    expect(volta.dados.gom).toEqual(c.dados.gom);
+  });
+
   it('grava JSON com 2 espaços', () => {
     expect(gravarCasoSalvo(exemplo())).toContain('\n  "versao": 1');
   });

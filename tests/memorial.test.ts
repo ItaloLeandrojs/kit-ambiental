@@ -6,6 +6,7 @@ import { calcularCaso, type AreaConfirmada } from '../src/nucleo/caso.ts';
 import { dadosVazios, type DadosObra, type Empresa, type Imagem, type Responsavel } from '../src/nucleo/obra.ts';
 import type { AreaProtegida, BaseAreas } from '../src/nucleo/areas.ts';
 import type { Arvore } from '../src/nucleo/arvores.ts';
+import type { OrcamentoGom } from '../src/nucleo/gom.ts';
 import type { Poste, Pt, Rede, TipoRede, Vao } from '../src/nucleo/tipos.ts';
 
 // tudo inventado, em metros, perto de (500000, 9500000)
@@ -93,6 +94,12 @@ describe('montarMemorial', () => {
   it('postes sem número: início e fim ficam para preencher', () => {
     const r: Rede = { ...redeMT(), postes: POSTES.map((p) => ({ ...p, numero: null })) };
     expect(texto(entrada({ rede: r }))).toContain('[PREENCHER: início e fim da rede]');
+  });
+
+  it('postes sem número, rede ligada à existente: início e fim pelo traçado, sem "Nº"', () => {
+    const exist: Vao = { ...vao('e', 'MT', [pt(-50, 20), pt(0, 20)]), situacao: 'existente' };
+    const r: Rede = { ...redeMT(), vaos: [exist, ...redeMT().vaos], postes: [{ ...POSTES[0], numero: null, novo: false }, ...POSTES.slice(1).map((p) => ({ ...p, numero: null }))] };
+    expect(texto(entrada({ rede: r }))).toContain('A rede tem início no poste existente (0500000, 9500020) e fim no poste novo (0500300, 9500020).');
   });
 
   it('poste sem rede na área sai em m² e ha', () => {
@@ -230,6 +237,49 @@ describe('montarMemorial', () => {
     for (const tb of tabelas) {
       expect(tb.linhas.flat(2).some((x) => x.texto === '[COLAR DO GOM]' && x.amarelo)).toBe(true);
     }
+  });
+
+  // mesmos itens do arquivo fictício (scripts/gom-ficticio.ps1)
+  const gomFicticio = (): OrcamentoGom => ({
+    nome: 'gom.xls', os: '0000000001',
+    estruturas: [
+      { apartado: 1, codigo: 'MB1CAA1/0S_S', descricao: 'TANG 2F FICTICIA', quantidade: 3, unidade: null },
+      { apartado: 3, codigo: 'S2N_E', descricao: 'ESTRUTURA FICTICIA', quantidade: 2, unidade: null },
+    ],
+    materiais: [
+      { apartado: 1, codigo: '231233', descricao: 'POSTE,CONC,DT, 600/12M,GSS002', quantidade: 6, unidade: 'UN' },
+      { apartado: 1, codigo: '310605', descricao: 'CABO,AL NU,CAA, 1/0AWG,GSC003', quantidade: 217.27, unidade: 'KG' },
+      { apartado: 3, codigo: '231605', descricao: 'POSTE,SUCATA,CONC, 300/ 9B', quantidade: 2, unidade: 'UN' },
+    ],
+  });
+  const tabelasMateriais = (doc: ReturnType<typeof montarMemorial>) => {
+    const i = doc.blocos.findIndex((b) => b.t === 'secao' && b.texto === 'RELAÇÃO DETALHADA DE MATERIAIS');
+    return doc.blocos.slice(i).filter((b): b is Extract<Bloco, { t: 'tabela' }> => b.t === 'tabela');
+  };
+  const linhasTxt = (tb: Extract<Bloco, { t: 'tabela' }>): string[][] => tb.linhas.map((l) => l.map((c) => c.map((x) => x.texto).join('')));
+
+  it('com o orçamento do GOM as 4 tabelas saem cheias e sem amarelo', () => {
+    const doc = montarMemorial(entrada({ dados: dados((d) => { d.gom = gomFicticio(); }) }));
+    const i = doc.blocos.findIndex((b) => b.t === 'secao' && b.texto === 'RELAÇÃO DETALHADA DE MATERIAIS');
+    const nota = doc.blocos[i + 1];
+    expect(nota.t === 'paragrafo' && nota.textos).toEqual([{ texto: 'Conforme o orçamento da obra no GOM.' }]);
+    const [eImp, mImp, eRet, mRet] = tabelasMateriais(doc).map(linhasTxt);
+    expect(eImp).toEqual([['MB1CAA1/0S_S', 'TANG 2F FICTICIA', '3']]);
+    expect(mImp).toEqual([['231233', 'POSTE,CONC,DT, 600/12M,GSS002', '6 UN'], ['310605', 'CABO,AL NU,CAA, 1/0AWG,GSC003', '217,27 KG']]);
+    expect(eRet).toEqual([['S2N_E', 'ESTRUTURA FICTICIA', '2']]);
+    expect(mRet).toEqual([['231605', 'POSTE,SUCATA,CONC, 300/ 9B', '2 UN']]);
+    expect(texto(entrada({ dados: dados((d) => { d.gom = gomFicticio(); }) }))).not.toContain('[COLAR DO GOM]');
+    const amarelos = tabelasMateriais(doc).flatMap((tb) => tb.linhas.flat(2)).filter((x) => x.amarelo);
+    expect(amarelos).toEqual([]);
+  });
+
+  it('tabela sem item no GOM diz Não há', () => {
+    const g = gomFicticio();
+    g.estruturas = g.estruturas.filter((x) => x.apartado === 1);
+    g.materiais = g.materiais.filter((x) => x.apartado === 1);
+    const [, , eRet, mRet] = tabelasMateriais(montarMemorial(entrada({ dados: dados((d) => { d.gom = g; }) })));
+    expect(linhasTxt(eRet)).toEqual([['Não há.', '', '']]);
+    expect(linhasTxt(mRet)).toEqual([['Não há.', '', '']]);
   });
 
   it('campo vazio sai [PREENCHER: ...] em amarelo', () => {

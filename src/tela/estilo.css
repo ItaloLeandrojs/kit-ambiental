@@ -273,6 +273,8 @@ svg.mapa .limpeza.rascunho { fill: none; stroke-dasharray: 5 3; }
 /* Caso salvo, no topo do painel */
 .caso-salvo { display: flex; gap: 4px 12px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
 .caso-salvo .ajuda { flex-basis: 100%; }
+.continuar-linha { display: flex; gap: 2px 12px; flex-wrap: wrap; align-items: center; margin-top: 10px; font-size: 12.5px; overflow-wrap: anywhere; }
+#continuar .ajuda, #continuar .erro { margin-top: 10px; overflow-wrap: anywhere; }
 .cabeca .aviso, .cabeca .erro { margin-top: 10px; }
 .acoes-linha { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 input[type="radio"], input[type="checkbox"] { accent-color: var(--amarelo); margin: 0; width: 16px; height: 16px; }
@@ -372,6 +374,7 @@ fieldset.cx > legend { padding: 0; margin-bottom: 4px; color: var(--texto-2); fo
 .solto .vai { font-size: 12px; color: var(--texto-3); }
 .solto .vai code { font-size: 11.5px; color: var(--texto-2); overflow-wrap: anywhere; }
 .solto .aviso-papel { color: var(--vermelho); font-size: 12px; font-weight: 600; }
+.solto > .link { justify-self: start; padding: 2px 0; }
 .cabeca-lista { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--texto-2); }
 .lista { display: grid; gap: 6px; }
 
@@ -383,3 +386,11 @@ svg.mapa .uc-miolo { fill: none; stroke: var(--cad); stroke-width: 9px; stroke-l
 .ferramentas .botao.ativo { border-color: var(--amarelo); color: var(--amarelo); }
 .camadas .l i.uc-escolhida { width: 10px; height: 10px; margin: 0 4px; border: 0; background: var(--amarelo); transform: rotate(45deg); }
 .camadas .l i.uc-outra { width: 12px; height: 12px; margin: 0 3px; border: 2px solid var(--texto); border-radius: 50%; }
+/* passo 6b (Planta): as folhas, o título das seções e os passos do QGIS e do CAD */
+.corpo h3.sub { margin: 4px 0 0; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--texto-2); }
+.folhas-lista, .passos-planta { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 13px; }
+.passos-planta { color: var(--texto-2); font-size: 12.5px; }
+.baixa .botao.grande { grid-column: 1 / -1; width: 100%; }
+/* o retângulo de cada folha no mapa (só com o passo aberto): tracejado, nunca preenchido */
+svg.mapa .folha-quadro { fill: none; stroke: var(--amarelo); stroke-width: 1.5px; stroke-dasharray: 8 5; pointer-events: none; }
+svg.mapa .folha-rotulo { fill: var(--amarelo); font-family: var(--fonte); font-weight: 700; pointer-events: none; paint-order: stroke; stroke: var(--fundo); stroke-width: 3px; }

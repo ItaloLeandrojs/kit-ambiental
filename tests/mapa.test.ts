@@ -254,3 +254,34 @@ describe('estradas do mapa (busca por janela)', () => {
     expect(avisos[avisos.length - 1]).toBeNull();
   });
 });
+
+describe('mapa: quadro das folhas da planta (passo 6b)', () => {
+  const FOLHAS = [
+    { caixa: [499900, 9499800, 500300, 9500300] as [number, number, number, number], rotulo: 'Folha 1 · 1:5.000' },
+    { caixa: [500000, 9499950, 500100, 9500050] as [number, number, number, number], rotulo: 'Folha 2 · 1:1.000' },
+  ];
+
+  it('um retângulo tracejado com rótulo por folha, só quando as folhas vêm na entrada', () => {
+    const m = criarMapa(raiz, { marcarVao: () => {} });
+    m.atualizar({ base: BASE, rede: REDE });
+    expect(raiz.querySelectorAll('.folha-quadro')).toHaveLength(0);
+    m.atualizar({ base: BASE, rede: REDE, folhas: FOLHAS });
+    expect(raiz.querySelectorAll('rect.folha-quadro')).toHaveLength(2);
+    expect([...raiz.querySelectorAll('text.folha-rotulo')].map((t) => t.textContent)).toEqual(['Folha 1 · 1:5.000', 'Folha 2 · 1:1.000']);
+    // com o passo fechado (sem folhas) o desenho sai
+    m.atualizar({ base: BASE, rede: REDE });
+    expect(raiz.querySelectorAll('.folha-quadro, .folha-rotulo')).toHaveLength(0);
+  });
+
+  it('o retângulo fica na caixa da folha (y invertido) e sem a rede some junto', () => {
+    const m = criarMapa(raiz, { marcarVao: () => {} });
+    m.atualizar({ base: BASE, rede: REDE, folhas: FOLHAS });
+    const r = raiz.querySelector('rect.folha-quadro')!;
+    expect(Number(r.getAttribute('x'))).toBe(499900);
+    expect(Number(r.getAttribute('y'))).toBe(-9500300);
+    expect(Number(r.getAttribute('width'))).toBe(400);
+    expect(Number(r.getAttribute('height'))).toBe(500);
+    m.atualizar({ base: BASE, rede: null, folhas: FOLHAS });
+    expect(raiz.querySelectorAll('.folha-quadro')).toHaveLength(0);
+  });
+});

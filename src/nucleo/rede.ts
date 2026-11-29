@@ -18,10 +18,21 @@ const RAIO_TEXTO_POSTE = 30; // m: texto (1)xxx/yy até o símbolo do poste, ou 
 
 const sem = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, '').toUpperCase();
 const RE_CAMADA_REDE = /^(LINHA|REDE)?[-_]?(MT|BT)$/;
-const RE_ETIQUETA_CABO = /^(\(\d\)|\/\d\/)?\s*\d?[A-Z]{1,3}\d{3}/;
+// cabo: AM035T, 2AN004, CA004 ou o de rede protegida com letra, número e letras (P2AN010, P3AN004), visto numa obra real de MT em 27/11/2026
+const RE_ETIQUETA_CABO = /^(\(\d\)|\/\d\/)?\s*(\d?[A-Z]{1,3}|[A-Z]\d[A-Z]{1,3})\d{3}/;
+// extensão do vão: o número logo depois do código do cabo, só em etiqueta com (1), (2) ou (3) ("(1)P2AN01040" = 40 m,
+// "(1)AM035T22" = 22 m); decisão do Italo em 27/11/2026: vale o número da etiqueta (bate com o orçamento do GOM)
+const RE_VAO_ETIQUETA = /^(?:\(\d\)|\/\d\/)\s*(?:\d?[A-Z]{1,3}|[A-Z]\d[A-Z]{1,3})\d{3}[A-Z]?(\d{1,3})$/;
+export const vaoDaEtiqueta = (s: string): number | undefined => {
+  const m = RE_VAO_ETIQUETA.exec(s.trim());
+  const n = m ? Number(m[1]) : 0;
+  return n > 0 ? n : undefined;
+};
 const RE_PREFIXO = /^\s*(?:\((\d)\)|\/(\d)\/)/;
 const RE_POSTE_NOVO = /^\(1\)\s*\d{3,4}\/\d{1,2}/;
-const RE_COORD = /\(\s*(\d+)\s*,\s*(\d+)\s*\)/;
+// coordenada entre parênteses em qualquer lugar da linha, ou sozinha na linha sem parênteses (E com 6-7 dígitos, N com 7),
+// como "512345,9600123" na descrição dos postes de uma obra real de MT (27/11/2026)
+const RE_COORD = /\(\s*(\d+)\s*,\s*(\d+)\s*\)|^\s*(\d{6,7})\s*,\s*(\d{7})\s*$/;
 const SITUACAO: Record<string, Situacao> = { '1': 'novo', '2': 'realocado', '3': 'retirado' };
 
 const tipoDaCamada = (camada: string): TipoRede | null => {
@@ -69,8 +80,11 @@ function marcaCota(r: Map<string, { situacao: Situacao; motivo: string }>, id: s
   r.set(id, s ? { situacao: s, motivo: `cota ${c.modelo}` } : { situacao: 'existente', motivo: 'cota sem prefixo' });
 }
 
-function etiquetar(d: DxfGeo, ls: Lado[]): Map<string, { situacao: Situacao; motivo: string }> {
-  const r = new Map<string, { situacao: Situacao; motivo: string }>();
+interface Marca { situacao: Situacao; motivo: string }
+
+function etiquetar(d: DxfGeo, ls: Lado[]): { r: Map<string, Marca>; vao: Map<string, number> } {
+  const r = new Map<string, Marca>();
+  const vao = new Map<string, number>();
   // cota: primeiro pelas pontas (vão mais perto, até TOL_PONTA_COTA); vence a etiqueta de texto
   const semPontas: CotaDxf[] = [];
   for (const c of d.cotas) {
@@ -112,16 +126,18 @@ function etiquetar(d: DxfGeo, ls: Lado[]): Map<string, { situacao: Situacao; mot
     if (!atual || alvo.dist < atual.dist) melhor.set(alvo.l.id, { dist: alvo.dist, t });
   }
   for (const [id, { t }] of melhor) {
+    const m = vaoDaEtiqueta(t.linhas[0]);
+    if (m !== undefined) vao.set(id, m);
     if (r.has(id)) continue;
     const s = prefixo(t.linhas[0]);
     r.set(id, s ? { situacao: s, motivo: `etiqueta ${t.linhas[0]}` } : { situacao: 'existente', motivo: 'etiqueta sem prefixo' });
   }
-  return r;
+  return { r, vao };
 }
 
 // `todos`: os lados da rede (para ver se um vão azul encosta em outro); `postes`: pontos dos símbolos de poste
 function paraVaos(d: DxfGeo, ls: Lado[], tipoDe: (l: Lado) => TipoRede | null, todos: { id: string; pts: Pt[] }[], postes: Pt[]): Vao[] {
-  const et = etiquetar(d, ls);
+  const { r: et, vao } = etiquetar(d, ls);
   const solto = (l: Lado) =>
     l.pts.every((e) =>
       !todos.some((o) => o.id !== l.id && o.pts.some((q) => distP(e, q) <= TOL_TOCA_VAO)) &&
@@ -133,7 +149,10 @@ function paraVaos(d: DxfGeo, ls: Lado[], tipoDe: (l: Lado) => TipoRede | null, t
     else if (l.cor === 5 && solto(l)) { situacao = 'existente'; motivo = 'azul solto, sem etiqueta (parece legenda)'; }
     else if (l.cor === 5) { situacao = 'novo'; motivo = 'azul, sem etiqueta'; }
     else { situacao = 'existente'; motivo = 'sem etiqueta'; }
-    return { id: l.id, pts: [l.pts[0], l.pts[1]], camada: l.camada, tipo: tipoDe(l), situacao, motivo };
+    const v: Vao = { id: l.id, pts: [l.pts[0], l.pts[1]], camada: l.camada, tipo: tipoDe(l), situacao, motivo };
+    const m = vao.get(l.id);
+    if (m !== undefined) v.vaoEtiqueta = m;
+    return v;
   });
 }
 
@@ -200,7 +219,7 @@ function postesDoDxf(d: DxfGeo, ls: Lado[]): Poste[] {
     p.numero = ultima ? ultima[1] : null;
     for (const l of t.linhas) {
       const m = RE_COORD.exec(l);
-      if (m) { p.coordEscrita = [Number(m[1]), Number(m[2])]; break; }
+      if (m) { p.coordEscrita = [Number(m[1] ?? m[3]), Number(m[2] ?? m[4])]; break; }
     }
   }
   return postes;
@@ -239,6 +258,18 @@ export function marcarVao(r: Rede, id: string, mudanca: { tipo?: TipoRede | null
     postes: r.postes,
   };
 }
+
+const desenho = (pts: Pt[]): number => pts.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]), 0);
+/** Extensão do vão: a da etiqueta do cabo quando há; senão a do desenho. */
+export const metrosDoVao = (v: Vao): number => v.vaoEtiqueta ?? desenho(v.pts);
+/** Quanto cada metro desenhado do vão vale (etiqueta ÷ desenho); 1 sem etiqueta. Para os pedaços dentro das áreas. */
+export const fatorDoVao = (v: Vao): number => {
+  const c = desenho(v.pts);
+  return v.vaoEtiqueta !== undefined && c > 0 ? v.vaoEtiqueta / c : 1;
+};
+// decisão do Italo (20/11) para KML x CAD, usada também aqui: diferença até max(2 m, 3%) é normal
+export const etiquetaDifere = (v: Vao): boolean =>
+  v.vaoEtiqueta !== undefined && Math.abs(v.vaoEtiqueta - desenho(v.pts)) > Math.max(2, 0.03 * v.vaoEtiqueta);
 
 export const redeNova = (r: Rede): Vao[] => r.vaos.filter((v) => v.situacao === 'novo' && v.tipo !== null);
 

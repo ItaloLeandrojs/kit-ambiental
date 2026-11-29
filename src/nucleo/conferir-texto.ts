@@ -34,11 +34,11 @@ export interface ContextoTexto {
 // metros NaN: trecho de intervenção com hectare, mas sem metros legíveis (sai amarelo TRECHO_ILEGIVEL)
 export interface TrechoLido { metros: number; tipo: TipoRede | null; ha: number | null; frase: string }
 
-const TOL_HA = 0.00005; // ha: |ha − metros × faixa ÷ 10.000| até isto confere
-const TOL_COORD = 5; // m: coordenada do texto igual à do caso até aqui
+export const TOL_HA = 0.00005; // ha: |ha − metros × faixa ÷ 10.000| até isto confere
+export const TOL_COORD = 5; // m: coordenada do texto igual à do caso até aqui
 const TOL_ARVORE = 20; // m: acima disso, a coordenada do texto não é desta árvore
 // decisão do Italo (20/11): metros diferentes do caso até max(2 m, 3%) saem amarelo (o KML e o CAD diferem um pouco)
-const folgaMetros = (esperado: number): number => Math.max(2, 0.03 * esperado);
+export const folgaMetros = (esperado: number): number => Math.max(2, 0.03 * esperado);
 const TEXTO_FOLGA = 'O KML e o CAD costumam diferir um pouco.';
 const TIPOS: TipoRede[] = ['MT', 'BT', 'CONJ'];
 const NOME_TIPO: Record<TipoRede, string> = { MT: 'média tensão', BT: 'baixa tensão', CONJ: 'conjugada' };

@@ -30,6 +30,29 @@ const poste = (id: string, ponto: Pt, numero: string | null = null, novo = true)
 const rede = (vaos: Vao[], postes: Poste[] = []): Rede => ({ origem: 'dxf', vaos, postes });
 
 describe('calcularCaso', () => {
+  it('extensão da etiqueta: o trecho dentro da área cresce na mesma proporção do vão', () => {
+    // vão desenhado com 100 m, etiqueta 110 m; metade dele dentro da UC: 55 m
+    const uc = area('UC Inventada', UC_ESTADUAL, 50, 0, 200, 100);
+    const v = { ...vao('a', 'MT', [pt(0, 50), pt(100, 50)]), vaoEtiqueta: 110 };
+    const caso = calcularCaso(rede([v]), base([uc]), []);
+    expect(caso.intervencoes[0].metros.MT).toBeCloseTo(55, 6);
+    expect(caso.intervencoes[0].trechos[0].metros).toBeCloseTo(55, 6);
+  });
+
+  it('etiqueta e desenho diferentes além de 2 m e 3%: aviso amarelo com o vão; até isso, nada', () => {
+    const r = rede([
+      { ...vao('v6', 'MT', [pt(0, 0), pt(80.1, 0)]), vaoEtiqueta: 81 },
+      { ...vao('v9', 'MT', [pt(80.1, 0), pt(189.1, 0)]), vaoEtiqueta: 111 },
+      { ...vao('v116', 'MT', [pt(189.1, 0), pt(233.4, 0)]), vaoEtiqueta: 29 },
+    ]);
+    const avisos = calcularCaso(r, base([]), []).avisos.filter((a) => a.codigo === 'VAO_ETIQUETA');
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].nivel).toBe('amarelo');
+    expect(avisos[0].texto).toContain('29 m');
+    expect(avisos[0].texto).toContain('44 m');
+    expect(avisos[0].texto).not.toContain('111');
+  });
+
   it('45 m de BT dentro de UC estadual: 0,0135 ha, gestor SEMA, licencia SEMACE', () => {
     const uc = area('UC Inventada', UC_ESTADUAL, 0, 0, 100, 100);
     const caso = calcularCaso(rede([vao('a', 'BT', [pt(10, 50), pt(55, 50)])]), base([uc]), []);
@@ -83,6 +106,15 @@ describe('calcularCaso', () => {
       const pa = area('PA INVENTADO', PASTA_PA, 0, 0, 100, 100);
       const r = rede([vao('a', 'BT', [pt(200, 50), pt(240, 50)])], [poste('p1', pt(50, 50), '1')]);
       expect(daNota(calcularCaso(r, base([pa]), [])).map((a) => a.codigo)).toEqual(['ASSENTAMENTO_BT']);
+    });
+
+    it('só poste novo e nenhum vão novo marcado: não diz que é BT; fica o pedido para marcar a rede', () => {
+      // CAD com a MT numa camada que o site não lê como rede: antes saía o aviso de baixa tensão
+      const pa = area('PA INVENTADO', PASTA_PA, 0, 0, 100, 100);
+      const caso = calcularCaso(rede([vao('a', 'MT', [pt(10, 50), pt(55, 50)], 'existente')], [poste('p1', pt(50, 50), '1')]), base([pa]), []);
+      expect(caso.intervencoes).toHaveLength(1);
+      expect(daNota(caso)).toEqual([]);
+      expect(caso.avisos.map((a) => a.codigo)).toContain('SEM_REDE_NOVA');
     });
 
     it('um aviso por assentamento; perto sem cruzar, quilombola, UC e nome com a palavra não avisam', () => {

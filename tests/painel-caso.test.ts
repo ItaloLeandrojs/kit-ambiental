@@ -27,7 +27,7 @@ const texto = (pares: Par[]) => pares.map(([c, v]) => `${String(c).padStart(3)}\
 const DXF = new TextEncoder().encode(texto([
   [0, 'SECTION'], [2, 'HEADER'], [9, '$ACADVER'], [1, 'AC1027'], [0, 'ENDSEC'], [0, 'SECTION'], [2, 'ENTITIES'],
   [0, 'LINE'], [8, 'LINHAMT'], [10, 500010], [20, 9500050], [11, 500110], [21, 9500050],
-  [0, 'TEXT'], [8, 'ETIQ'], [10, 500060], [20, 9500052], [1, '(1)2AN00438'],
+  [0, 'TEXT'], [8, 'ETIQ'], [10, 500060], [20, 9500052], [1, '(1)2AN004'],
   [0, 'ENDSEC'], [0, 'EOF'],
 ]));
 
@@ -242,7 +242,7 @@ describe('painel: avisos e documentos', () => {
     await estado.carregarKmz(new Uint8Array([1]), 'Areas_Rev1.kmz');
     const longe = new TextEncoder().encode(texto([
       [0, 'SECTION'], [2, 'ENTITIES'], [0, 'LINE'], [8, 'LINHAMT'], [10, 0], [20, 0], [11, 40], [21, 0],
-      [0, 'TEXT'], [8, 'ETIQ'], [10, 20], [20, 2], [1, '(1)2AN00438'], [0, 'ENDSEC'], [0, 'EOF'],
+      [0, 'TEXT'], [8, 'ETIQ'], [10, 20], [20, 2], [1, '(1)2AN004'], [0, 'ENDSEC'], [0, 'EOF'],
     ]));
     await estado.carregarProjeto(longe, 'obra.dxf', '0000000001');
     expect(passo(3).querySelector('.aviso.vermelho')!.textContent).toContain('Por que importa');

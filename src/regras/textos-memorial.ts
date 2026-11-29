@@ -17,6 +17,10 @@ export const TEXTOS_MEMORIAL = {
   // avisos dos dados da obra
   postesNaoBatem: 'Os postes por tipo somam {soma}, mas a rede nova tem {novos} postes novos.',
   postesNaoBatemComo: 'Ajuste a quantidade de cada tipo de poste até a soma ficar igual ao número de postes novos da rede.',
+  gomOutraOs: 'O relatório do GOM é da OS {gom}, mas o projeto aberto é da OS {obra}.',
+  gomOutraOsComo: 'Solte o Relatório de Gestão da Obra desta OS, ou tire o relatório.',
+  gomVazio: 'O relatório do GOM não tem nenhuma estrutura nem material nos apartados 1 e 3.',
+  gomVazioComo: 'Confira se baixou o relatório certo e solte de novo, ou tire o relatório.',
   fasesVazias: 'Falta dizer se a ligação é monofásica ou trifásica.',
   fasesVaziasComo: 'Escolha monofásico ou trifásico nos dados da finalidade.',
   cepVazio: 'CEP do interessado em branco.',
@@ -67,6 +71,7 @@ export const TEXTOS_MEMORIAL = {
   postes: 'Serão implantados {n} postes novos: {lista}.',
   posteTipo: '{q} de {altura} metros e {daN} daN',
   inicioFim: 'A rede tem início no poste Nº {ini} {coordIni} e fim no poste Nº {fim} {coordFim}.',
+  inicioFimSemNumero: 'A rede tem início no poste {tipoIni} {coordIni} e fim no poste {tipoFim} {coordFim}.',
   inicioFimVazio: 'A rede tem início e fim em [PREENCHER: início e fim da rede].',
   vegetacao: 'Em toda a extensão da obra, {poda} e {supressao}.',
   semPoda: 'não haverá poda simples',
@@ -107,6 +112,8 @@ export const TEXTOS_MEMORIAL = {
   extensaoNota: 'Extensão da rede aérea a implantar, em metros.',
   materiaisNota: 'Colar do orçamento do GOM/GOMNET.',
   colarGom: '[COLAR DO GOM]',
+  materiaisGom: 'Conforme o orçamento da obra no GOM.',
+  semItensGom: 'Não há.',
 
   // Fortaleza (SEUMA)
   metodo: 'A rede será construída com postes de concreto implantados por escavação, com o lançamento dos condutores após o assentamento e o aterro compactado de cada poste, sem uso de explosivos e com o recolhimento dos resíduos ao fim da obra.',
@@ -213,6 +220,7 @@ export const TEXTOS_CASO_SALVO = {
 
 // estado dos passos da Parte 2 (Tarefa 17)
 export const TEXTOS_ESTADO_KIT = {
+  reporProjeto: 'Não consegui abrir de novo o projeto guardado desta OS.',
   semPlanilha: 'Carregue a Planilha Padrão de Entrega da Enel antes de baixar a planilha.',
   papelFaltando: 'Diga o que é cada arquivo antes de montar o kit',
   porquePapelFaltando: 'O site não reconheceu {lista} pelo nome, e não chuta o que um arquivo é: sem o papel, ele entraria no kit com o nome errado.',
@@ -247,4 +255,10 @@ export const TEXTOS_PAINEL_KIT = {
   semCaso8: 'Sem caso aberto, o site confere só o que o texto e o zip mostram: hectares de cada trecho, soma dos trechos, metros do KML e do SHP, contradições e marcas esquecidas.',
   assinaturaNaoPng: 'A assinatura precisa ser uma imagem PNG.',
   logoInvalido: 'O logotipo precisa ser uma imagem PNG ou JPG.',
+} as const;
+
+// Relatório de Gestão da Obra (GOM)
+export const TEXTOS_GOM = {
+  naoEhXls: 'Este arquivo não é o Relatório de Gestão da Obra do GOM (pode ser outro relatório, como o do Estudo Técnico). Baixe de novo o Relatório de Gestão da Obra e solte o .xls como veio.',
+  naoEhGom: 'Este arquivo não é o Relatório de Gestão da Obra do GOM. Confira se baixou o relatório certo (não o do Estudo Técnico).',
 } as const;

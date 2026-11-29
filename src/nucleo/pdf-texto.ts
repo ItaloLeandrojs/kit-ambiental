@@ -46,9 +46,10 @@ export function resultadoDasPaginas(itensPorPagina: ItemPdf[][]): { paginas: str
 
 // Tipo mínimo do módulo pdf.js: ele é recebido já importado (nunca importado aqui no topo).
 interface ItemBruto { str?: string; transform?: number[]; hasEOL?: boolean }
+interface PaginaBruta { getTextContent(): Promise<{ items: unknown[] }>; getViewport(o: { scale: number }): { width: number; height: number } }
 export interface ModuloPdfjs {
   getDocument(origem: { data: Uint8Array }): {
-    promise: Promise<{ numPages: number; getPage(n: number): Promise<{ getTextContent(): Promise<{ items: unknown[] }> }> }>;
+    promise: Promise<{ numPages: number; getPage(n: number): Promise<PaginaBruta> }>;
     destroy(): Promise<void>;
   };
 }
@@ -68,6 +69,32 @@ export async function lerComPdfjs(pdfjs: ModuloPdfjs, bytes: Uint8Array): Promis
       );
     }
     return resultadoDasPaginas(porPagina);
+  } finally {
+    await tarefa.destroy();
+  }
+}
+
+// Página com o tamanho (pontos) e os itens de texto na ordem do PDF, com x e y: a conferência da planta usa a posição.
+export interface PaginaPdf { largura: number; altura: number; itens: ItemPdf[] }
+export type LerItensPdf = (bytes: Uint8Array) => Promise<PaginaPdf[]>;
+
+export async function lerItensComPdfjs(pdfjs: ModuloPdfjs, bytes: Uint8Array): Promise<PaginaPdf[]> {
+  const tarefa = pdfjs.getDocument({ data: new Uint8Array(bytes) });
+  try {
+    const doc = await tarefa.promise;
+    const paginas: PaginaPdf[] = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const pagina = await doc.getPage(n);
+      const v = pagina.getViewport({ scale: 1 });
+      const conteudo = await pagina.getTextContent();
+      paginas.push({
+        largura: v.width, altura: v.height,
+        itens: (conteudo.items as ItemBruto[]).flatMap((i) =>
+          i.str !== undefined && i.transform ? [{ str: i.str, x: i.transform[4], y: i.transform[5], fimDeLinha: !!i.hasEOL }] : [],
+        ),
+      });
+    }
+    return paginas;
   } finally {
     await tarefa.destroy();
   }

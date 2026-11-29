@@ -7,6 +7,7 @@ import { ehAgua } from '../nucleo/areas.ts';
 import type { ItemConferencia } from '../nucleo/conferir.ts';
 import type { TipoMalha } from '../nucleo/faixa.ts';
 import { coordTexto, haTexto, metrosTexto } from '../nucleo/formato.ts';
+import { metrosDoVao } from '../nucleo/rede.ts';
 import { resumoTexto } from '../nucleo/resumo.ts';
 import { LARGURA_APP, M2_POSTE_SEM_REDE } from '../regras/faixas.ts';
 import { PORQUE_AVISO } from '../regras/textos.ts';
@@ -39,7 +40,7 @@ const PASSOS = [
   { n: 6, titulo: 'Baixar' },
   { n: 7, titulo: 'Conferir um zip' },
 ] as const;
-const AVISOS_DA_REDE = new Set(['POSTE_A_CONFIRMAR', 'SEM_REDE_NOVA', 'VAO_SEM_TIPO']); // aparecem no passo 3 e de novo no 5
+const AVISOS_DA_REDE = new Set(['POSTE_A_CONFIRMAR', 'SEM_REDE_NOVA', 'VAO_SEM_TIPO', 'VAO_ETIQUETA']); // aparecem no passo 3 e de novo no 5
 // avisos das árvores que vão ao memorial: aparecem também no passo 5 e no resumo
 const AVISOS_ARVORE_NO_CASO = new Set(['ARVORE_CARNAUBA', 'ARVORE_SEM_ESPECIE']);
 const ERRO_M2_TELA = 'Os m² do poste precisam ser um número, zero ou maior.';
@@ -69,7 +70,7 @@ export function totaisDaRede(vaos: Vao[]): Record<TipoRede, number> & { semTipo:
   for (const v of vaos) {
     if (v.situacao !== 'novo') continue;
     if (v.tipo === null) t.semTipo++;
-    else t[v.tipo] += comprimento(v.pts);
+    else t[v.tipo] += metrosDoVao(v);
   }
   return t;
 }
@@ -236,6 +237,8 @@ export interface ExtensaoPainel {
   livre?(id: string): boolean;
   /** Feito sem depender da posição (o conferir, depois de uma conferência); null deixa o painel decidir. */
   feito?(id: string, r: Retrato): boolean | null;
+  /** Avisa, depois de cada desenho, quais passos estão abertos (o mapa mostra as folhas da planta só com o 6b aberto). */
+  aoDesenhar?(abertos: string[]): void;
 }
 
 export interface OpcoesPainel {
@@ -452,7 +455,9 @@ export function criarPainel(raiz: HTMLElement, estado: Estado, opcoes: OpcoesPai
           onclick: () => estado.marcarVao(v.id),
         }, h('span', { class: `tipo ${classe}` }, visivel))),
         h('td', { class: 'sit' }, situacao),
-        h('td', { class: 'n' }, metrosTexto(comprimento(v.pts))));
+        // com extensão na etiqueta do cabo vale ela; o desenho fica no título da célula
+        h('td', v.vaoEtiqueta !== undefined ? { class: 'n', title: `Da etiqueta do cabo; o desenho mede ${metrosTexto(comprimento(v.pts))} m` } : { class: 'n' },
+          metrosTexto(metrosDoVao(v))));
     });
     const doCaso = (r.caso?.avisos ?? []).filter((a) => AVISOS_DA_REDE.has(a.codigo));
     return [
@@ -759,12 +764,14 @@ export function criarPainel(raiz: HTMLElement, estado: Estado, opcoes: OpcoesPai
     const rolagem = raiz.querySelector('.tabela-rolagem')?.scrollTop ?? 0;
     const rolagemPainel = raiz.scrollTop;
 
+    const abertos: string[] = [];
     const lista = LISTA.map(({ id, titulo }) => {
       const daExt = daExtensao(id);
       const corpo = daExt ? ext!.corpo(id, r, { seguir: () => { avanco = seguinte(id); desenhar(); }, desenhar }) : corpoDoPasso(Number(id), r);
       const bloqueado = travado(id, r);
       const feito = jaFeito(id, r, atual);
       const aberto = !bloqueado && (abertura.get(id) ?? id === atual);
+      if (aberto) abertos.push(id);
       const classe = ['passo', feito ? 'feito' : '', id === atual ? 'atual' : '', bloqueado ? 'bloqueado' : ''].filter(Boolean).join(' ');
       const sumario = h('summary', {
         'aria-disabled': bloqueado ? 'true' : undefined,
@@ -781,6 +788,7 @@ export function criarPainel(raiz: HTMLElement, estado: Estado, opcoes: OpcoesPai
       return d;
     });
     raiz.replaceChildren(...lista);
+    ext?.aoDesenhar?.(abertos);
     raiz.scrollTop = rolagemPainel;
     const tab = raiz.querySelector('.tabela-rolagem');
     if (tab) tab.scrollTop = rolagem;

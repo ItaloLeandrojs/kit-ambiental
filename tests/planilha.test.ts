@@ -85,6 +85,32 @@ describe('lerPlanilha', () => {
     expect(pl.desconhecidas[0].letra).toBe(String.fromCharCode(65 + CABECALHOS.length));
   });
 
+  it('REV 10: as colunas de área protegida da UC e da rede, com os títulos novos, são reconhecidas', () => {
+    const pl = lerPlanilha(planilhaInventada({
+      linhaCabecalho: 4,
+      colunasExtras: [
+        'ÁREA PROTEGIDA (DIFERENTE DE APP) ONDE A UNIDADE CONSUMIDORA SOLICITANTE ESTÁ INSERIDA?',
+        'ÁREA PROTEGIDA POR LEI AMBIENTAL ONDE A REDE ESTÁ INSERIDA (UNIDADES DE CONSERVAÇÃO, ZONA DE AMORTECIMENTO, ENTRE OUTROS) - REDE ENEL',
+      ],
+    }), NOME);
+    expect(pl.desconhecidas).toEqual([]);
+    expect(pl.campos.areaDaUc).toBe(String.fromCharCode(65 + CABECALHOS.length));
+    expect(pl.campos.areaDaRede).toBe(String.fromCharCode(66 + CABECALHOS.length));
+  });
+
+  it('REV 09: os títulos antigos das mesmas colunas continuam reconhecidos', () => {
+    const pl = lerPlanilha(planilhaInventada({
+      linhaCabecalho: 4,
+      colunasExtras: [
+        'ÁREA PROTEGIDA ONDE A UNIDADE CONSUMIDORA SOLICITANTE ESTÁ INSERIDA?',
+        'ÁREA PROTEGIDA POR LEI AMBIENTAL ONDE A UC ESTÁ INSERIDA - REDE ENEL',
+      ],
+    }), NOME);
+    expect(pl.desconhecidas).toEqual([]);
+    expect(pl.campos.areaDaUc).toBe(String.fromCharCode(65 + CABECALHOS.length));
+    expect(pl.campos.areaDaRede).toBe(String.fromCharCode(66 + CABECALHOS.length));
+  });
+
   it('duas colunas que casam com o mesmo campo: nenhuma é escolhida (nunca chuta) e as duas ficam em desconhecidas', () => {
     const pl = lerPlanilha(planilhaInventada({ linhaCabecalho: 4, colunasExtras: ['EXTENSÃO DE REDE BT (METRO) DA OBRA'] }), NOME);
     expect(pl.campos.metrosBT).toBeUndefined();

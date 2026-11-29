@@ -2,13 +2,16 @@ import './estilo.css';
 import { carregarBase, type Buscar } from '../nucleo/base.ts';
 import type { Pt } from '../nucleo/tipos.ts';
 import type { BaseAreas } from '../nucleo/areas.ts';
-import { guardar, ler } from './armazem.ts';
+import { apagar, guardar, gravar, ler } from './armazem.ts';
+import { criarFaixaContinuar } from './faixa-continuar.ts';
+import { ligarGuardarSozinho } from './guardar-sozinho.ts';
 import { criarEstado } from './estado.ts';
-import { criarEstadoKit } from './estado-kit.ts';
+import { criarEstadoKit, type LerModelo } from './estado-kit.ts';
 import { criarMapa, ligarEstradas, type EntradaMapa } from './mapa.ts';
 import { criarStatus } from './painel.ts';
 import { criarPainelKit } from './painel-kit.ts';
-import { lerPdfNoNavegador } from './pdf.ts';
+import { escalaTexto } from './painel-planta.ts';
+import { lerItensNoNavegador, lerPdfNoNavegador } from './pdf.ts';
 import type { Malha, TipoMalha } from '../nucleo/faixa.ts';
 import type { PedidoTrabalho, RespostaTrabalho } from './trabalhador.ts';
 
@@ -45,10 +48,19 @@ const buscar: Buscar = async (caminho) => {
   return r.json();
 };
 
+// o modelo do projeto do QGIS (texto, só carregado quando se baixa a planta) e a malha de estados do próprio site
+const lerModelo: LerModelo = async () => {
+  const [modelo, estados] = await Promise.all([import('../planta/modelo.qgs?raw'), buscar('estados.json')]);
+  return { modelo: modelo.default, estados };
+};
+
 const armazem = { guardar, ler };
 const estado = criarEstado({ lerAreas: lerNoTrabalhador, lerMalha: lerMalhaNoTrabalhador, armazem });
 // a Parte 2 fica em cima da Parte 1; o pdf.js só é carregado quando a conferência lê um PDF
-const kit = criarEstadoKit(estado, { armazem, lerPdf: lerPdfNoNavegador });
+const kit = criarEstadoKit(estado, { armazem, lerPdf: lerPdfNoNavegador, lerItensPdf: lerItensNoNavegador, lerModelo });
+// guarda o formulário da OS aberta no navegador (gravar rejeita, para a falha aparecer na faixa)
+const guardarSozinho = ligarGuardarSozinho(estado, kit, { guardar: gravar, ler, apagar });
+criarFaixaContinuar(document.getElementById('continuar')!, guardarSozinho);
 const barra = criarStatus(document.getElementById('status')!, estado);
 const mapa = criarMapa(document.getElementById('palco')!, {
   marcarVao: (id) => estado.marcarVao(id),
@@ -56,13 +68,18 @@ const mapa = criarMapa(document.getElementById('palco')!, {
   clicarNoMapa: (p) => { if (!kit.clicarNoMapa(p)) estado.clicarNoMapa(p); },
   fecharLimpeza: () => estado.fecharLimpeza(),
 }, (p: Pt | null) => barra.cursor(p));
-criarPainelKit(document.getElementById('passos')!, kit, estado, { topo: document.getElementById('caso-salvo') });
+let plantaAberta = false; // passo 6b aberto: o mapa mostra o quadro de cada folha
+criarPainelKit(document.getElementById('passos')!, kit, estado, {
+  topo: document.getElementById('caso-salvo'),
+  aoPlantaAberta: (aberta) => { plantaAberta = aberta; mapa.atualizar(entradaDoMapa()); },
+});
 document.getElementById('ajustar')!.addEventListener('click', () => mapa.ajustar());
 
 // o mapa recebe a Parte 1 e a UC da Parte 2; o estado da Parte 2 avisa também quando a Parte 1 muda
 const entradaDoMapa = (): EntradaMapa => {
   const k = kit.ler();
-  return { ...estado.ler(), uc: k.uc?.ponto ?? null, candidatosUc: k.candidatosUc.map((c) => c.ponto), marcandoUc: k.escolhendoUc };
+  const folhas = plantaAberta ? k.planta?.folhas.map((f) => ({ caixa: f.caixa, rotulo: `Folha ${f.numero} · ${escalaTexto(f.escala)}` })) : undefined;
+  return { ...estado.ler(), uc: k.uc?.ponto ?? null, candidatosUc: k.candidatosUc.map((c) => c.ponto), marcandoUc: k.escolhendoUc, folhas };
 };
 
 // botão "Marcar UC" no mapa: o mesmo do passo 5a
@@ -79,5 +96,8 @@ kit.aoMudar(() => {
 // estradas: busca de novo só quando a obra muda de lugar; resposta de janela velha é ignorada
 ligarEstradas({ ler: entradaDoMapa, aoMudar: (f) => kit.aoMudar(f) }, mapa, (t) => barra.aviso(t), async (janela) => (await carregarBase(janela, buscar, 10000)).arestas);
 
-void estado.iniciar();
-void kit.iniciar();
+void (async () => {
+  await estado.iniciar();
+  await kit.iniciar();
+  await guardarSozinho.iniciar();
+})();

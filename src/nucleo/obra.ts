@@ -1,7 +1,8 @@
-import type { Aviso, Pt, Rede, TipoRede } from './tipos.ts';
-import { redeNova } from './rede.ts';
+import type { Aviso, Poste, Pt, Rede, TipoRede } from './tipos.ts';
+import { metrosDoVao, redeNova } from './rede.ts';
 import { semAcento } from './areas.ts';
 import { TEXTOS_MEMORIAL } from '../regras/textos-memorial.ts';
+import type { OrcamentoGom } from './gom.ts';
 
 export interface Imagem { bytes: Uint8Array; tipo: 'png' | 'jpeg'; largura: number; altura: number } // px
 export interface Empresa { nome: string; cnpj: string; endereco: string; municipio: string; telefone: string; email: string; logo: Imagem | null }
@@ -22,6 +23,7 @@ export interface DadosObra {
   regional: Regional | null;
   predominancia: Predominancia | null; // da limpeza de faixa, quando houver
   tipoAgua: Record<number, TipoAgua>; // por aguaId da APP confirmada
+  gom: OrcamentoGom | null; // Relatório de Gestão da Obra do GOM (apartados 1 e 3), quando solto
 }
 
 export const dadosVazios = (): DadosObra => ({
@@ -37,22 +39,51 @@ export const dadosVazios = (): DadosObra => ({
   regional: null,
   predominancia: null,
   tipoAgua: {},
+  gom: null,
 });
 
-function compVao(pts: Pt[]): number {
-  let s = 0;
-  for (let i = 0; i + 1 < pts.length; i++) s += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
-  return s;
-}
-
-// soma dos vãos novos com tipo, sem arredondar (quem mostra arredonda com metrosTexto)
+// soma dos vãos novos com tipo, sem arredondar (quem mostra arredonda com metrosTexto); vão com extensão na etiqueta usa ela
 export function metrosDaRede(rede: Rede): Record<TipoRede, number> {
   const m: Record<TipoRede, number> = { MT: 0, BT: 0, CONJ: 0 };
-  for (const v of redeNova(rede)) m[v.tipo as TipoRede] += compVao(v.pts);
+  for (const v of redeNova(rede)) m[v.tipo as TipoRede] += metrosDoVao(v);
   return m;
 }
 
 export const postesNovos = (rede: Rede): number => rede.postes.filter((p) => p.novo).length;
+
+const TOL_NO = 3; // m: pontas de vão que são o mesmo poste (as linhas param na folga do símbolo)
+const TOL_POSTE_PONTA = 5; // m: poste do desenho que fica na ponta da rede nova
+const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+/**
+ * Primeiro e último poste novo pelo número (P1, P2, ..., P10).
+ * Sem número (uma obra real de MT, 27/11/2026): pelo traçado. A rede nova tem de ser uma corrente só (2 pontas); o início é a ponta
+ * que encosta na rede existente e o fim é a outra. Em cada ponta vale o poste do desenho mais perto (até 5 m), senão a
+ * própria ponta. `null` quando não dá para saber (ramal, nenhuma ou as duas pontas ligadas à existente).
+ */
+export function inicioFimDaRede(rede: Rede): { ini: Poste; fim: Poste } | null {
+  const numerados = rede.postes.filter((p) => p.novo && p.numero?.trim())
+    .sort((a, c) => a.numero!.trim().localeCompare(c.numero!.trim(), 'pt-BR', { numeric: true }));
+  if (numerados.length) return { ini: numerados[0], fim: numerados[numerados.length - 1] };
+  const novos = redeNova(rede).filter((v) => v.pts.length > 1);
+  if (!novos.length) return null;
+  // pontas da corrente: cada ponta de vão conta quantas pontas (dela e de outros vãos) caem junto
+  const pontas = novos.flatMap((v) => [v.pts[0], v.pts[v.pts.length - 1]]);
+  const soltas = pontas.filter((p) => pontas.filter((q) => dist(p, q) <= TOL_NO).length === 1);
+  if (soltas.length !== 2) return null;
+  const ids = new Set(novos.map((v) => v.id));
+  const existentes = rede.vaos.filter((v) => !ids.has(v.id));
+  const ligada = (p: Pt) => existentes.some((v) => v.pts.some((q) => dist(p, q) <= TOL_NO));
+  const [a, b] = soltas;
+  if (ligada(a) === ligada(b)) return null;
+  const [pIni, pFim] = ligada(a) ? [a, b] : [b, a];
+  const posteEm = (p: Pt, id: string, novo: boolean): Poste => {
+    let melhor: Poste | null = null;
+    for (const q of rede.postes) if (dist(q.ponto, p) <= TOL_POSTE_PONTA && (!melhor || dist(q.ponto, p) < dist(melhor.ponto, p))) melhor = q;
+    return melhor ?? { id, ponto: p, numero: null, novo, coordEscrita: null, etiqueta: null };
+  };
+  return { ini: posteEm(pIni, 'inicio', false), fim: posteEm(pFim, 'fim', true) };
+}
 
 // texto de finalidade no estilo dos memoriais aprovados; texto digitado vale como está
 export function finalidadePadrao(d: DadosObra): string {
@@ -74,7 +105,7 @@ export function finalidadePadrao(d: DadosObra): string {
   return modelo.replace('{local}', local);
 }
 
-export function validarDados(d: DadosObra, ctx: { postesNovos: number; municipioKmz: string | null }): Aviso[] {
+export function validarDados(d: DadosObra, ctx: { postesNovos: number; municipioKmz: string | null; os: string | null }): Aviso[] {
   const T = TEXTOS_MEMORIAL;
   const avisos: Aviso[] = [];
   if (d.interessado.cep.trim() === '') {
@@ -100,6 +131,21 @@ export function validarDados(d: DadosObra, ctx: { postesNovos: number; municipio
       texto: T.municipioEditado.replace('{digitado}', digitado).replace('{kmz}', ctx.municipioKmz),
       comoCorrigir: T.municipioEditadoComo,
     });
+  }
+  if (d.gom) {
+    const osGom = d.gom.os?.replace(/\D/g, '') ?? '';
+    const osObra = ctx.os?.replace(/\D/g, '') ?? '';
+    if (osGom !== '' && osObra !== '' && osGom !== osObra) {
+      avisos.push({
+        nivel: 'vermelho',
+        codigo: 'GOM_OUTRA_OS',
+        texto: T.gomOutraOs.replace('{gom}', d.gom.os ?? '').replace('{obra}', ctx.os ?? ''),
+        comoCorrigir: T.gomOutraOsComo,
+      });
+    }
+    if (d.gom.estruturas.length === 0 && d.gom.materiais.length === 0) {
+      avisos.push({ nivel: 'amarelo', codigo: 'GOM_VAZIO', texto: T.gomVazio, comoCorrigir: T.gomVazioComo });
+    }
   }
   return avisos;
 }

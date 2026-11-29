@@ -6,7 +6,7 @@ Nada sai do computador: o KMZ, o projeto e as fotos são lidos no próprio naveg
 
 ## Como usar
 
-O painel da esquerda tem os passos 1 a 8 (mais o 5a, o 5b e o 6a) e o mapa fica à direita. A lista abaixo é a da Parte 1 (passos 1 a 5); os passos 5a a 8 são da Parte 2, descritos logo depois.
+O painel da esquerda tem os passos 1 a 8 (mais o 5a, o 5b, o 6a e o 6b) e o mapa fica à direita. A lista abaixo é a da Parte 1 (passos 1 a 5); os passos 5a a 8 são da Parte 2, descritos logo depois.
 
 1. **KMZ de Áreas Protegidas** (e, se for o caso, as malhas DNIT e SOP). Só na primeira vez: ficam guardados no navegador (IndexedDB).
 2. **Projeto**: a OS (10 dígitos) e o DXF do projeto, ou o KML da rede. Se o desenho estiver fora do Ceará ou fora do lugar, o site para e avisa.
@@ -24,6 +24,7 @@ Tudo roda no navegador, como na Parte 1. Os números do memorial são os do caso
 - **5b. Dados da obra**: interessado, obra (endereço, município, SED, alimentador, data da SOB, zona), finalidade (tipo de atendimento), rede (cabos e postes novos por tipo, que têm de somar os postes novos do desenho; senão é vermelho), o que a obra retira, as perguntas da planilha (validador, CVT e fotos, autorização de poda, documento de regularidade, vegetação da limpeza de faixa) e a regional da pasta (o site sugere pelo município quando a tabela em `src/regras/regionais.ts` conhece; senão o projetista escolhe). Não há campo de vias: o memorial sempre diz "não haverá abertura de vias". Empresa, responsável técnico, assinatura (imagem PNG) e a Planilha Padrão ficam guardados no navegador (IndexedDB), em "Guardado neste computador". Os dados do cliente não são guardados: só vão para o arquivo `.kitambiental` se o projetista clicar em "Salvar o caso" (e voltam com "Abrir caso salvo").
 - **6. Baixar**: o espacial (KML e SHP, agora com a UC e as árvores), o memorial descritivo em Word (`.docx`, ainda sem as imagens: cada figura sai com a marca `[PREENCHER: solte a imagem da Figura N no site]`), o KMZ das figuras para o Google Earth Pro (uma pasta por figura, já enquadrada) e a Planilha Padrão preenchida (`.xlsm`, com a macro, as validações e as fórmulas como estavam). A tabela de materiais do memorial sai sempre em amarelo (`[COLAR DO GOM]`), para colar do orçamento do GOM. O site acha a linha do cabeçalho da planilha pelo "SOB" e as colunas pelo texto; arquivo que não é a Planilha Padrão dá erro, e coluna nova fica listada em amarelo. Opção que o site não sabe (ou mais de uma opção numa célula sem separador conhecido) fica vazia, em amarelo, "escolha no Excel". O separador das opções é o da macro da REV 09 (`", "`, lido em `src/regras/planilha.ts`, `SEPARADOR_LISTA`).
 - **6a. Figuras**: as imagens salvas do Google Earth são soltas no site, que as encaixa nas figuras pelo nome e, sem nome conhecido, pela ordem (dá para trocar à mão). O Word com as figuras só baixa depois de marcar "Conferi: cada imagem está na figura certa"; qualquer troca de imagem desmarca. Figura sem imagem sai com a marca `[PREENCHER: solte a imagem da Figura N no site]`.
+- **6b. Planta**: a planta georreferenciada A3 (folha 1 geral; folhas de detalhe por interferência; folhas de continuação se o quadro de medidas não couber). A tela lista as folhas com a escala (mínima 1:1.000), os avisos amarelos da planta e o logo da Enel (PNG ou JPG, guardado no navegador). "Baixar o pacote da planta" gera o zip `<OS> PLANTA.zip`: o projeto do QGIS (`<OS> PLANTA.qgz`, preenchido a partir de `src/planta/modelo.qgs`), as camadas em GeoJSON, o DXF com as folhas lado a lado (folha 1 em `0,0`, folha 2 em `317,0`, folha 3 em `634,0`...), os logos, a assinatura (só sem vermelho no caso) e o `LEIA-ME.txt` com os 4 passos (extrair; abrir no QGIS 3.44 ou mais novo e conferir as folhas; exportar o atlas em PDF, num arquivo só, e em PNG, uma imagem por folha; abrir o DXF no CAD e salvar o DWG com as imagens ao lado). O PDF que vai para o kit é o do QGIS: ele leva o texto e a marca que a conferência lê. O passo a passo com as telas está no guia do projetista (fora do repositório).
 - **7. Montar o kit**: soltar a ART, a CVT, o CAD (DWG e PDF), a planta (DWG e PDF), o memorial em PDF assinado, a planilha em PDF assinada (e a autorização de poda, se houver). O site reconhece cada arquivo pelo nome e, o que não reconhece, pergunta o que é (não chuta). Ele renomeia os arquivos, monta a pasta nomeada pela OS e pela regional e roda a conferência inteira (a da Parte 1, a do texto do memorial e a da planilha, a mesma do passo 8); documento que falta sai como "Falta: ...". Qualquer vermelho trava o baixar, e o kit nem monta enquanto houver vermelho no caso ou nos dados da obra (a mesma regra que tira a assinatura).
 - **8. Conferir um zip**: além das camadas e das pastas, confere o texto do memorial (PDF, lido com o `pdfjs-dist`, carregado só quando precisa) contra o caso: áreas, metros, hectares, coordenadas, campos `[PREENCHER: ...]` esquecidos. O que a conferência não consegue ler sai amarelo, nunca verde e nunca vermelho falso.
 
@@ -69,6 +70,17 @@ Esperado: o número de kits aprovados, 4 DXFs, o KMZ e 2 malhas. Depois, `git st
 
 O script **não** cria `casos-privados/gabarito.json`: ele é feito à mão (para cada kit aprovado, as áreas, os metros e os hectares do memorial) e é guardado fora do git, junto com a pasta. Sem ele, os testes privados que dependem dele não rodam. As fotos de teste (`casos-privados/fotos-teste/`, com e sem GPS, para experimentar o passo 4) saem de `casos-privados/gera-fotos.ts`, que usa o `tests/jpeg-gps.ts`; rode a partir da raiz do projeto: `node casos-privados/gera-fotos.ts`.
 
+## Modelo do projeto do QGIS (planta)
+
+`src/planta/modelo.qgs` é gerado por `scripts/modelo-planta.py` e ninguém o edita à mão: muda-se o script e roda-se de novo. Para regerar (a pasta de trabalho fica fora do repositório):
+
+```
+node --import ./scripts/ts-sem-extensao.mjs scripts/prova-planta.ts dados <pasta>
+"C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" scripts/modelo-planta.py <pasta>
+```
+
+O primeiro comando grava na pasta as camadas de um caso inventado; o segundo monta o projeto no PyQGIS e grava o modelo com os marcadores. Para conferir o resultado, `scripts/prova-planta.ts preencher <pasta>` preenche o modelo com valores inventados e `scripts/exportar-planta.py <pasta>` exporta o atlas pelo QGIS.
+
 ## Quando um processo voltar do órgão
 
 Anote o motivo, escreva um teste que reproduza e corrija a regra em `src/regras` ou no núcleo (`src/nucleo`). Assim o mesmo erro não volta.
@@ -89,4 +101,4 @@ O que ainda não foi confirmado e está marcado no código. Quando for confirmad
 
 ## Créditos
 
-Dados de estradas © colaboradores do OpenStreetMap (licença ODbL). Nomes de municípios: IBGE. A base vem em `public/base/`, copiada do mapa de situação.
+Dados de estradas © colaboradores do OpenStreetMap (licença ODbL). Nomes de municípios: IBGE. A base vem em `public/base/`, copiada do mapa de situação. Malha dos estados (`public/base/estados.json`): malha de UFs do IBGE, API de malhas v3, qualidade mínima, baixada em 25/11/2026; só MA, PI, CE, RN, PB e PE. Na planta, a foto de satélite vem do serviço da Esri (World Imagery; Esri, Maxar, Earthstar Geographics), buscada pelo QGIS de quem abre o projeto: o site não baixa nem guarda essa imagem, e o crédito sai escrito em cada folha.

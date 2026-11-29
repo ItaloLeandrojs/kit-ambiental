@@ -139,6 +139,11 @@ describe('painel: contas', () => {
     expect(t).toEqual({ MT: 30, BT: 10, CONJ: 0, semTipo: 1 });
   });
 
+  it('totais: vão com extensão na etiqueta do cabo soma o número da etiqueta', () => {
+    const t = totaisDaRede([{ ...vao('a', 'MT', 'novo', [[0, 0], [38.8, 0]]), vaoEtiqueta: 40 }, vao('b', 'MT', 'novo', [[0, 0], [10, 0]])]);
+    expect(t.MT).toBeCloseTo(50, 9);
+  });
+
   it('nome do vão pelos números dos postes das pontas, senão o id', () => {
     const v = vao('v7', 'MT', 'novo', [[0, 0], [100, 0]]);
     expect(nomeDoVao(v, [poste('p1', [1, 1], '12'), poste('p2', [100, 2], '13')])).toBe('P-12 a P-13');

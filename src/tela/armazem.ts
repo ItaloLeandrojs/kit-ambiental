@@ -25,9 +25,19 @@ function pedir<T>(modo: IDBTransactionMode, f: (loja: IDBObjectStore) => IDBRequ
   );
 }
 
+/** Grava e REJEITA se falhar (quem precisa saber do erro usa esta). */
+export async function gravar(chave: string, valor: unknown): Promise<void> {
+  await pedir('readwrite', (l) => l.put(valor, chave));
+}
+
+/** Apaga a chave e REJEITA se falhar. */
+export async function apagar(chave: string): Promise<void> {
+  await pedir('readwrite', (l) => l.delete(chave));
+}
+
 export async function guardar(chave: string, valor: unknown): Promise<void> {
   try {
-    await pedir('readwrite', (l) => l.put(valor, chave));
+    await gravar(chave, valor);
   } catch {
     // segue sem guardar
   }

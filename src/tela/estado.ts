@@ -110,6 +110,13 @@ export interface Estado {
    * propostas com as respostas salvas, depois postes, árvores, limpeza e a caixa da etiqueta. Avisa `aoMudar` uma vez.
    */
   restaurar(c: CasoSalvo): void;
+  /** Volta ao "KMZ carregado, sem projeto": tira projeto, rede e tudo o que veio dele; a base e as malhas ficam. Avisa `aoMudar`. */
+  fecharProjeto(): void;
+  /**
+   * Conta os pedidos de projeto: cada `carregarProjeto` e `fecharProjeto` soma 1 logo no começo. Um `carregarProjeto`
+   * que foi passado para trás por outro pedido não aplica nada; quem precisa saber se o seu valeu compara este número.
+   */
+  pedidoProjeto(): number;
   ler(): Retrato;
   aoMudar(f: () => void): () => void;
 }
@@ -162,6 +169,8 @@ export function criarEstado(deps: Dependencias = {}): Estado {
   let camadasIncluidas: { camada: string; tipo: TipoRede }[] = []; // o que incluirCamada juntou, para o caso salvo
   let subterraneas: string[] = []; // camadas ou pastas de rede subterrânea achadas no projeto
   let projeto: Projeto | null = null;
+  let pedido = 0;        // o último pedido de projeto (carregarProjeto ou fecharProjeto)
+  let lendoPedido = 0;   // o carregarProjeto que está lendo agora (0: nenhum)
   let liberado = false;
   let chaveEtiqueta = ''; // o que a caixa liberou; se o resultado da conferência mudar, a liberação cai
   let ocupado = false;
@@ -374,13 +383,20 @@ export function criarEstado(deps: Dependencias = {}): Estado {
     },
 
     async carregarProjeto(bytes, nome, os) {
+      const meu = ++pedido;
       erro = null; erroPasso = null;
       if (!base) { erro = ERRO_SEM_KMZ; erroPasso = 2; avisar(); return; }
       if (!osValida(os)) { erro = ERRO_OS; erroPasso = 2; avisar(); return; }
       ocupado = true;
       trabalho = 'Lendo o projeto…';
+      lendoPedido = meu;
       avisar();
       await respirar();
+      if (meu !== pedido) {
+        // outro pedido veio depois: este não aplica nada. Se ninguém mais está lendo, a tela sai do ocupado
+        if (lendoPedido === meu) { lendoPedido = 0; ocupado = false; trabalho = null; avisar(); }
+        return;
+      }
       try {
         let novaRede: Rede;
         let novoDxf: DxfGeo | null = null;
@@ -410,6 +426,7 @@ export function criarEstado(deps: Dependencias = {}): Estado {
       } catch (e) {
         erro = mensagem(e); erroPasso = 2;
       } finally {
+        lendoPedido = 0;
         ocupado = false; trabalho = null;
         avisar();
       }
@@ -585,6 +602,8 @@ export function criarEstado(deps: Dependencias = {}): Estado {
 
     conferir: (bytes, dxfBytes) => conferirZip(bytes, dxfBytes),
 
+    pedidoProjeto: () => pedido,
+
     projetoAberto: () => (projeto && bytesProjeto ? { bytes: bytesProjeto, dxf, camadasIncluidas: [...camadasIncluidas] } : null),
 
     restaurar(c) {
@@ -614,6 +633,16 @@ export function criarEstado(deps: Dependencias = {}): Estado {
       modoMapa = null; erroArvores = null; erro = null; erroPasso = null;
       recalcular(); // acerta a chave da etiqueta para a rede reposta
       liberado = c.liberado;
+      recalcular();
+      avisar();
+    },
+
+    fecharProjeto() {
+      pedido++;
+      erro = null; erroPasso = null;
+      rede = null; dxf = null; subterraneas = []; projeto = null; liberado = false; chaveEtiqueta = '';
+      bytesProjeto = null; camadasIncluidas = [];
+      respostas = new Map(); m2Postes = {}; limparArvores();
       recalcular();
       avisar();
     },

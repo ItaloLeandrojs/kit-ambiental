@@ -23,7 +23,7 @@ const texto = (pares: Par[]) => pares.map(([c, v]) => `${String(c).padStart(3)}\
 const dxf = (e: Par[]) =>
   bytesDe(texto([[0, 'SECTION'], [2, 'HEADER'], [9, '$ACADVER'], [1, 'AC1027'], [0, 'ENDSEC'], [0, 'SECTION'], [2, 'ENTITIES'], ...e, [0, 'ENDSEC'], [0, 'EOF']]));
 const lado = (a: Pt, b: Pt): Par[] => [[0, 'LINE'], [8, 'LINHAMT'], [10, a[0]], [20, a[1]], [11, b[0]], [21, b[1]]];
-const etiqueta = (p: Pt): Par[] => [[0, 'TEXT'], [8, 'ETIQ'], [10, p[0]], [20, p[1] + 2], [1, '(1)2AN00438']];
+const etiqueta = (p: Pt): Par[] => [[0, 'TEXT'], [8, 'ETIQ'], [10, p[0]], [20, p[1] + 2], [1, '(1)2AN004']];
 
 // dois vãos MT novos, de 40 m e 60 m, dentro da UC
 const DXF_OBRA = dxf([
@@ -377,6 +377,38 @@ describe('estado: conferir o zip baixado', () => {
   });
 });
 
+describe('estado: pedido velho do projeto', () => {
+  const DXF_OUTRA = dxf([...lado([500010, 9500060], [500050, 9500060]), ...etiqueta([500030, 9500060])]);
+
+  it('dois carregarProjeto seguidos: vale só o segundo, o primeiro não aparece nunca', async () => {
+    const e = criarEstado({ lerAreas: lerBase });
+    await e.carregarKmz(bytesDe('x'), 'Areas_Rev1.kmz');
+    const vistos: string[] = [];
+    e.aoMudar(() => { const p = e.ler().projeto; if (p) vistos.push(p.nome); });
+    const antes = e.pedidoProjeto();
+    const primeiro = e.carregarProjeto(DXF_OBRA, 'primeiro.dxf', '0000000001');
+    const segundo = e.carregarProjeto(DXF_OUTRA, 'segundo.dxf', '0000000002');
+    await Promise.all([primeiro, segundo]);
+    expect(e.pedidoProjeto()).toBe(antes + 2);
+    expect(e.ler().projeto?.nome).toBe('segundo.dxf');
+    expect(e.ler().projeto?.os).toBe('0000000002');
+    expect(e.projetoAberto()?.bytes).toBe(DXF_OUTRA);
+    expect(vistos).not.toContain('primeiro.dxf');
+    expect(e.ler().ocupado).toBe(false);
+  });
+
+  it('fecharProjeto depois de um carregarProjeto em andamento: o projeto não entra', async () => {
+    const e = criarEstado({ lerAreas: lerBase });
+    await e.carregarKmz(bytesDe('x'), 'Areas_Rev1.kmz');
+    const p = e.carregarProjeto(DXF_OBRA, 'obra.dxf', '0000000001');
+    e.fecharProjeto();
+    await p;
+    expect(e.ler().projeto).toBeNull();
+    expect(e.projetoAberto()).toBeNull();
+    expect(e.ler().ocupado).toBe(false);
+  });
+});
+
 describe('estado: malhas de faixa de domínio', () => {
   const malha = (tipo: 'DNIT' | 'SOP' | 'FERROVIA'): import('../src/nucleo/faixa.ts').Malha => ({ tipo, nome: `${tipo}.kml`, linhas: [{ nome: 'CE-999', pts: [[499900, 9500070], [500300, 9500070]] }] });
 
@@ -412,5 +444,25 @@ describe('estado: malhas de faixa de domínio', () => {
     expect(e.ler().erroMalha).toBe('arquivo ruim');
     expect(e.ler().malhas).toEqual([]);
     expect(e.ler().ocupado).toBe(false);
+  });
+
+  it('fecharProjeto deixa o KMZ e tira o projeto', async () => {
+    const e = criarEstado({ lerAreas: lerBase });
+    await e.carregarKmz(bytesDe('x'), 'Areas_Rev1.kmz');
+    await e.carregarProjeto(DXF_OBRA, 'obra.dxf', '0000000001');
+    const baseAntes = e.ler().base;
+    expect(e.ler().projeto).not.toBeNull();
+    e.fecharProjeto();
+    const r = e.ler();
+    expect(r.projeto).toBeNull();
+    expect(r.rede).toBeNull();
+    expect(r.caso).toBeNull();
+    expect(r.base).toBe(baseAntes);
+    expect(r.kmzNome).toBe('Areas_Rev1.kmz');
+    expect(r.liberado).toBe(false);
+    expect(r.apps).toEqual([]);
+    expect(r.arvores).toEqual([]);
+    expect(r.m2Postes).toEqual({});
+    expect(e.projetoAberto()).toBeNull();
   });
 });

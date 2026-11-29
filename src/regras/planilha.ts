@@ -32,7 +32,8 @@ export const REGRAS_COLUNAS: { campo: Campo; trechos: string[][] }[] = [
   { campo: 'appUc', trechos: [['AREA DE PRESERVACAO PERMANENTE - APP?', '(UNIDADE CONSUMIDORA']] },
   { campo: 'appUcOrgao', trechos: [['AREA PRESERVACAO PERMANENTE (ORGAO', 'UNIDADE CONSUMIDORA']] },
   { campo: 'ucEmArea', trechos: [['UNIDADE CONSUMIDORA SOLICITANTE INSERIDA EM AREA AMBIENTAL']] },
-  { campo: 'areaDaUc', trechos: [['AREA PROTEGIDA ONDE A UNIDADE CONSUMIDORA']] },
+  // REV 10: "ÁREA PROTEGIDA (DIFERENTE DE APP) ONDE A UNIDADE CONSUMIDORA SOLICITANTE ESTÁ INSERIDA?"
+  { campo: 'areaDaUc', trechos: [['AREA PROTEGIDA ONDE A UNIDADE CONSUMIDORA'], ['AREA PROTEGIDA', 'ONDE A UNIDADE CONSUMIDORA']] },
   { campo: 'reformaAgraria', trechos: [['BENEFICIARIO DA REFORMA AGRARIA']] },
   // "SERVIÇOS CARACTERÍSTICOS MANUTENÇÃO EMBAIXO DA REDE EXISTENTE" (Rev.06 em diante). A Rev.05 pergunta outra coisa
   // ("SITUAÇÃO DA LICENÇA SED/ALIM", com VIGENTE/VENCIDA): essa não casa e fica como coluna desconhecida.
@@ -40,7 +41,8 @@ export const REGRAS_COLUNAS: { campo: Campo; trechos: string[][] }[] = [
   { campo: 'manutencaoApp', trechos: [['MANUTENCAO EMBAIXO DA REDE', '(APP)', '!SITUACAO DA LICENCA']] },
   { campo: 'manutencaoArea', trechos: [['MANUTENCAO EMBAIXO DA REDE', 'PROTECAO INTEGRAL', '!SITUACAO DA LICENCA']] },
   { campo: 'appRede', trechos: [['AREA DE PRESERVACAO PERMANENTE - APP?', '(REDE OU PARTE DA REDE)']] },
-  { campo: 'areaDaRede', trechos: [['AREA PROTEGIDA POR LEI', 'ONDE A UC ESTA INSERIDA']] },
+  // REV 09 diz "ONDE A UC ESTÁ INSERIDA" (no bloco da rede); a REV 10 corrigiu para "ONDE A REDE ESTÁ INSERIDA"
+  { campo: 'areaDaRede', trechos: [['AREA PROTEGIDA POR LEI', 'ONDE A UC ESTA INSERIDA'], ['AREA PROTEGIDA POR LEI', 'ONDE A REDE ESTA INSERIDA']] },
   { campo: 'orgaoAreaRede', trechos: [['UNIDADE DE CONSERVACAO OU AREA AMBIENTAL (ORGAO', 'REDE ENEL']] },
   { campo: 'permissaoArea', trechos: [['PATRIMONIO DA UNIAO', 'REDE ENEL PERMISSAO']] },
   // REV 09: "... (ÓRGÃO PERMISSÃO) - REDE ENEL"; Rev.05: "ÓRGÃO PERMISSÃO/AUTORIZAÇÃO ÁREA PROTEGIDA POR LEI" (mesma lista de órgãos)

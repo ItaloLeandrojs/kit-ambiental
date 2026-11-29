@@ -1,13 +1,14 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { criarEstado, type Armazem, type Estado } from '../src/tela/estado.ts';
-import { criarEstadoKit } from '../src/tela/estado-kit.ts';
+import { criarEstadoKit, ReposicaoDesistida } from '../src/tela/estado-kit.ts';
 import { dadosVazios, metrosDaRede, postesNovos, type Empresa, type Imagem, type Responsavel } from '../src/nucleo/obra.ts';
 import { assuntoTexto, partesDoAssunto } from '../src/nucleo/assunto.ts';
 import { textoDoDocx } from '../src/nucleo/docx.ts';
 import type { AreaProtegida, BaseAreas } from '../src/nucleo/areas.ts';
 import type { Pt } from '../src/nucleo/tipos.ts';
-import { TEXTOS_CASO_SALVO, TEXTOS_ESTADO_KIT, TEXTOS_MEMORIAL } from '../src/regras/textos-memorial.ts';
-import { lerPdfNoNode, pdfDeTexto } from './ajuda/pdf-simples.ts';
+import { TEXTOS_CASO_SALVO, TEXTOS_ESTADO_KIT, TEXTOS_GOM, TEXTOS_MEMORIAL } from '../src/regras/textos-memorial.ts';
+import { lerItensNoNode, lerPdfNoNode, pdfDeTexto } from './ajuda/pdf-simples.ts';
 import { planilhaInventada } from './ajuda/planilha-inventada.ts';
 import { lerPlanilha } from '../src/nucleo/planilha.ts';
 import { gravarCelulas, gravarXlsx, lerCelulas } from '../src/nucleo/xlsx.ts';
@@ -73,11 +74,11 @@ describe('estado da Parte 2: armazém', () => {
   it('a empresa guardada volta num estado novo; os dados da obra começam vazios', async () => {
     const armazem = armazemEmMemoria();
     const base = await comProjeto(DXF_OBRA, armazem);
-    const kit = criarEstadoKit(base, { armazem, lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { armazem, lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await kit.guardarEmpresa(EMPRESA);
     await kit.guardarRt(RT);
 
-    const outro = criarEstadoKit(await comProjeto(DXF_OBRA, armazem), { armazem, lerPdf: lerPdfNoNode });
+    const outro = criarEstadoKit(await comProjeto(DXF_OBRA, armazem), { armazem, lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     expect(outro.ler().empresa).toBeNull();
     await outro.iniciar();
     expect(outro.ler().empresa).toEqual(EMPRESA);
@@ -87,11 +88,11 @@ describe('estado da Parte 2: armazém', () => {
 
   it('a planilha guardada é o arquivo original e é lida de novo ao iniciar', async () => {
     const armazem = armazemEmMemoria();
-    const kit = criarEstadoKit(await comProjeto(DXF_OBRA, armazem), { armazem, lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA, armazem), { armazem, lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await kit.carregarPlanilha(planilhaInventada({ linhaCabecalho: 4 }), 'Planilha Inventada_REV 09_20.03.2026.xlsm');
     expect(kit.ler().planilha).toEqual({ nome: 'Planilha Inventada_REV 09_20.03.2026.xlsm', revisao: 'REV 09 · 20/03/2026' });
 
-    const outro = criarEstadoKit(await comProjeto(DXF_OBRA, armazem), { armazem, lerPdf: lerPdfNoNode });
+    const outro = criarEstadoKit(await comProjeto(DXF_OBRA, armazem), { armazem, lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await outro.iniciar();
     expect(outro.ler().planilha?.nome).toBe('Planilha Inventada_REV 09_20.03.2026.xlsm');
     const p = outro.baixarPlanilha();
@@ -101,7 +102,7 @@ describe('estado da Parte 2: armazém', () => {
 
   it('planilha que não é a da Enel fica no erroPlanilha e não vai ao armazém', async () => {
     const armazem = armazemEmMemoria();
-    const kit = criarEstadoKit(await comProjeto(DXF_OBRA, armazem), { armazem, lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA, armazem), { armazem, lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await kit.carregarPlanilha(bytesDe('lixo'), 'lixo.xlsx');
     expect(kit.ler().erroPlanilha).not.toBeNull();
     expect(kit.ler().planilha).toBeNull();
@@ -111,7 +112,7 @@ describe('estado da Parte 2: armazém', () => {
   it('os dados do cliente não vão ao armazém: só empresa, rt, planilha e as chaves da Parte 1', async () => {
     const armazem = armazemEmMemoria();
     const base = await comProjeto(DXF_OBRA, armazem);
-    const kit = criarEstadoKit(base, { armazem, lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { armazem, lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await kit.guardarEmpresa(EMPRESA);
     await kit.guardarRt(RT);
     await kit.carregarPlanilha(planilhaInventada({ linhaCabecalho: 4 }), 'Planilha Inventada_REV 09.xlsm');
@@ -135,7 +136,7 @@ describe('estado da Parte 2: armazém', () => {
 
 describe('estado da Parte 2: UC', () => {
   it('bloco de UC perto da rede: um candidato, e escolherUc(0) preenche a UC', async () => {
-    const kit = criarEstadoKit(await comProjeto(DXF_COM_UC), { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(await comProjeto(DXF_COM_UC), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     expect(kit.ler().candidatosUc).toHaveLength(1);
     expect(kit.ler().uc).toBeNull();
     kit.escolherUc(0);
@@ -144,7 +145,7 @@ describe('estado da Parte 2: UC', () => {
   });
 
   it('sem bloco: marcarUcNoMapa e o clique preenchem e devolvem true; sem o modo, o clique é da Parte 1', async () => {
-    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     expect(kit.ler().candidatosUc).toEqual([]);
     expect(kit.clicarNoMapa([500300, 9500300])).toBe(false);
     kit.marcarUcNoMapa();
@@ -158,7 +159,7 @@ describe('estado da Parte 2: UC', () => {
 
   it('outro projeto aberto: a UC de antes some', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.marcarUcNoMapa();
     kit.clicarNoMapa([500300, 9500300]);
     await base.carregarProjeto(DXF_COM_UC, 'outra.dxf', OS);
@@ -170,7 +171,7 @@ describe('estado da Parte 2: UC', () => {
 describe('estado da Parte 2: assinatura e memorial', () => {
   it('caso com vermelho: assinar é false e o memorial tem a nota de não assinado', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await kit.guardarRt(RT);
     kit.mudarDados((d) => { d.rede.postes = postesCertos(base); });
     expect(kit.ler().assinar).toBe(true);
@@ -187,7 +188,7 @@ describe('estado da Parte 2: assinatura e memorial', () => {
 
   it('vermelho nos dados (postes que não batem) também tira a assinatura', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await kit.guardarRt(RT);
     kit.mudarDados((d) => { d.rede.postes = [{ altura: 11, daN: 300, quantidade: postesNovos(base.ler().rede!) + 1 }]; });
     expect(kit.ler().avisosDados.some((a) => a.codigo === 'POSTES_NAO_BATEM' && a.nivel === 'vermelho')).toBe(true);
@@ -196,7 +197,7 @@ describe('estado da Parte 2: assinatura e memorial', () => {
 
   it('RT sem assinatura (ou apagada) não assina', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await kit.guardarRt(RT);
     kit.mudarDados((d) => { d.rede.postes = postesCertos(base); });
     await kit.apagarAssinatura();
@@ -207,7 +208,7 @@ describe('estado da Parte 2: assinatura e memorial', () => {
   // revisão final (I2): a nota diz o motivo certo e leva a marca que a conferência do passo 7 acha
   it('sem a imagem guardada e sem vermelho: o memorial pede a assinatura com [PREENCHER] e não fala de vermelhos', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await kit.guardarRt({ ...RT, assinatura: null });
     kit.mudarDados((d) => { d.rede.postes = postesCertos(base); });
     expect(kit.ler().assinar).toBe(false);
@@ -225,7 +226,7 @@ describe('estado da Parte 2: assinatura e memorial', () => {
 
   it('as figuras saem do caso e a associação fica no retrato depois de soltar as imagens', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     expect(kit.ler().figuras.map((f) => f.numero)).toEqual([1, 2, 3]);
     // PNG mínimo: assinatura e cabeçalho IHDR de 1 x 1
     const pngMinimo = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
@@ -239,9 +240,19 @@ describe('estado da Parte 2: kit completo', { timeout: 30000 }, () => {
   const falso = new Uint8Array([1, 2, 3]);
   const memorial = pdfDeTexto([['Memorial descritivo inventado da OS 0000000001']]);
 
+  it('a mesma imagem da planta solta duas vezes fica uma só, com o papel planta-imagem', async () => {
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    const nome = '0000000001 PLANTA GEORREFERENCIADA FOLHA 1.png';
+    kit.soltarArquivos([{ nome, bytes: falso }]);
+    kit.soltarArquivos([{ nome, bytes: new Uint8Array([9, 9]) }]);
+    const soltos = kit.ler().soltos.filter((s) => s.nome === nome);
+    expect(soltos).toHaveLength(1);
+    expect(soltos[0].papel).toBe('planta-imagem');
+  });
+
   it('montarKit sem a ART devolve null e a conferência tem o vermelho', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.mudarDados((d) => { d.regional = 'LESTE'; d.rede.postes = postesCertos(base); });
     kit.soltarArquivos([
       { nome: 'memorial descritivo.pdf', bytes: memorial },
@@ -263,7 +274,7 @@ describe('estado da Parte 2: kit completo', { timeout: 30000 }, () => {
   // revisão final (I3): o vermelho que tira a assinatura também trava o kit
   it('vermelho nos dados da obra (postes que não batem) trava o "Conferir e montar o kit"', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.mudarDados((d) => { d.regional = 'LESTE'; d.rede.postes = [{ altura: 11, daN: 300, quantidade: postesNovos(base.ler().rede!) + 1 }]; });
     expect(kit.ler().avisosDados.some((a) => a.codigo === 'POSTES_NAO_BATEM' && a.nivel === 'vermelho')).toBe(true);
     kit.soltarArquivos([{ nome: 'memorial descritivo.pdf', bytes: memorial }]);
@@ -274,7 +285,7 @@ describe('estado da Parte 2: kit completo', { timeout: 30000 }, () => {
 
   it('arquivo sem papel trava o kit até o projetista dizer o que é', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.mudarDados((d) => { d.regional = 'LESTE'; d.rede.postes = postesCertos(base); });
     kit.soltarArquivos([{ nome: 'documento.pdf', bytes: falso }]);
     expect(kit.ler().soltos[0].papel).toBeNull();
@@ -285,8 +296,22 @@ describe('estado da Parte 2: kit completo', { timeout: 30000 }, () => {
     expect(kit.ler().conferencia).toBeNull();
   });
 
+  it('tirarSolto tira só o arquivo pedido', () => {
+    const kit = criarEstadoKit(criarEstado({ lerAreas: lerBase }), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    kit.soltarArquivos([
+      { nome: 'SOB 0000000001_Planilha antiga.xlsm', bytes: new Uint8Array([1]) },
+      { nome: 'MODELO Planilha.xlsm', bytes: new Uint8Array([2]) },
+      { nome: 'ART 1.pdf', bytes: new Uint8Array([3]) },
+    ]);
+    kit.tirarSolto('MODELO Planilha.xlsm');
+    expect(kit.ler().soltos.map((s) => s.nome)).toEqual(['SOB 0000000001_Planilha antiga.xlsm', 'ART 1.pdf']);
+    expect(kit.ler().conferencia).toBeNull();
+    kit.tirarSolto('não existe.pdf');
+    expect(kit.ler().soltos).toHaveLength(2);
+  });
+
   it('conferirZip (passo 8) com um zip qualquer não estoura e diz que não é zip', async () => {
-    const kit = criarEstadoKit(criarEstado({ lerAreas: lerBase }), { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(criarEstado({ lerAreas: lerBase }), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     const itens = await kit.conferirZip(bytesDe('isto não é zip'));
     expect(itens.some((i) => i.nivel === 'vermelho')).toBe(true);
   });
@@ -295,7 +320,7 @@ describe('estado da Parte 2: kit completo', { timeout: 30000 }, () => {
 describe('estado da Parte 2: caso salvo', () => {
   it('salvar e abrir de novo repõe dados, UC, marcas e árvores, sem amarelo', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.mudarDados((d) => { d.interessado.nome = 'Fulano de Tal'; d.regional = 'NORTE'; });
     kit.marcarUcNoMapa();
     kit.clicarNoMapa([500300, 9500300]);
@@ -309,7 +334,7 @@ describe('estado da Parte 2: caso salvo', () => {
     expect(salvo.nome).toBe(`${OS}.kitambiental`);
 
     const base2 = await comProjeto(DXF_OBRA);
-    const kit2 = criarEstadoKit(base2, { lerPdf: lerPdfNoNode });
+    const kit2 = criarEstadoKit(base2, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     let avisos = 0;
     kit2.aoMudar(() => { avisos++; });
     await kit2.abrirCaso(salvo.texto);
@@ -326,9 +351,9 @@ describe('estado da Parte 2: caso salvo', () => {
   });
 
   it('abrirCaso com hash diferente do projeto aberto mostra o amarelo', async () => {
-    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     const salvo = await kit.salvarCaso();
-    const kit2 = criarEstadoKit(await comProjeto(obra([[0, 'POINT'], [8, 'NOTA'], [10, 500500], [20, 9500500]])), { lerPdf: lerPdfNoNode });
+    const kit2 = criarEstadoKit(await comProjeto(obra([[0, 'POINT'], [8, 'NOTA'], [10, 500500], [20, 9500500]])), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await kit2.abrirCaso(salvo.texto);
     const amarelo = kit2.ler().avisosDados.find((a) => a.codigo === 'CASO_OUTRO_PROJETO');
     expect(amarelo?.nivel).toBe('amarelo');
@@ -345,22 +370,22 @@ describe('estado da Parte 2: caso salvo', () => {
     const base = await comProjeto(longe(3000));
     expect(base.ler().bloqueio?.codigo).toBe('ETIQUETA_LONGE');
     base.liberarEtiqueta(true);
-    const salvo = await criarEstadoKit(base, { lerPdf: lerPdfNoNode }).salvarCaso();
+    const salvo = await criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode }).salvarCaso();
     expect(JSON.parse(salvo.texto).liberado).toBe(true);
 
     const outra = await comProjeto(longe(4000));
-    await criarEstadoKit(outra, { lerPdf: lerPdfNoNode }).abrirCaso(salvo.texto);
+    await criarEstadoKit(outra, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode }).abrirCaso(salvo.texto);
     expect(outra.ler().liberado).toBe(false);
     expect(outra.ler().bloqueio?.codigo).toBe('ETIQUETA_LONGE');
 
     const mesma = await comProjeto(longe(3000));
-    await criarEstadoKit(mesma, { lerPdf: lerPdfNoNode }).abrirCaso(salvo.texto);
+    await criarEstadoKit(mesma, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode }).abrirCaso(salvo.texto);
     expect(mesma.ler().liberado).toBe(true);
     expect(mesma.ler().bloqueio).toBeNull();
   });
 
   it('arquivo que não é caso, ou malformado por dentro, vira erro em português, sem exceção', async () => {
-    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await expect(kit.abrirCaso('{"x": 1')).resolves.toBeUndefined();
     expect(kit.ler().erro).toBe(TEXTOS_CASO_SALVO.naoEhCaso);
     const bom = JSON.parse((await kit.salvarCaso()).texto);
@@ -371,7 +396,7 @@ describe('estado da Parte 2: caso salvo', () => {
   });
 
   it('sem projeto aberto, abrirCaso pede o projeto', async () => {
-    const kit = criarEstadoKit(criarEstado({ lerAreas: lerBase }), { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(criarEstado({ lerAreas: lerBase }), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     await kit.abrirCaso('{}');
     expect(kit.ler().erro).toBe(TEXTOS_CASO_SALVO.semProjeto);
   });
@@ -396,7 +421,7 @@ const codigos = (itens: ItemConferencia[], codigo: string) => itens.filter((i) =
 describe('estado da Parte 2: correções da revisão', { timeout: 30000 }, () => {
   it('caso com campo de tipo errado nos dados: erro em português e o estado de antes fica', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.mudarDados((d) => { d.interessado.nome = 'Antes'; });
     const bom = JSON.parse((await kit.salvarCaso()).texto);
     for (const dados of [
@@ -416,7 +441,7 @@ describe('estado da Parte 2: correções da revisão', { timeout: 30000 }, () =>
 
   it('caso com camada que o projeto aberto não tem: mensagem própria e a rede não muda', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     const bom = JSON.parse((await kit.salvarCaso()).texto);
     const antes = base.ler().rede;
     await kit.abrirCaso(JSON.stringify({ ...bom, camadasIncluidas: [{ camada: 'CAMADA QUE NAO EXISTE', tipo: 'MT' }] }));
@@ -436,7 +461,7 @@ describe('estado da Parte 2: correções da revisão', { timeout: 30000 }, () =>
         return base.ler();
       },
     };
-    const kit = criarEstadoKit(quebradico, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(quebradico, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     pular = 1;
     const itens = await kit.conferirZip(montarZip([{ caminho: 'a.txt', bytes: bytesDe('x') }]));
     expect(kit.ler().erro).toBe(TEXTOS_ESTADO_KIT.conferenciaFalhou);
@@ -445,7 +470,7 @@ describe('estado da Parte 2: correções da revisão', { timeout: 30000 }, () =>
   });
 
   it('passo 8 sem a OS no nome da pasta: nada de conferência de OS, só um amarelo', async () => {
-    const kit = criarEstadoKit(criarEstado({ lerAreas: lerBase }), { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(criarEstado({ lerAreas: lerBase }), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     const zip = montarZip([
       // 10 dígitos que não são a pasta do kit não valem como OS
       { caminho: 'obra 1234567890 fotos/memorial descritivo.pdf', bytes: memorialInventado('0000000099') },
@@ -458,7 +483,7 @@ describe('estado da Parte 2: correções da revisão', { timeout: 30000 }, () =>
   });
 
   it('passo 8 sem caso: metros, árvores e poda saem amarelo de não conferidos, nunca verde', async () => {
-    const kit = criarEstadoKit(criarEstado({ lerAreas: lerBase }), { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(criarEstado({ lerAreas: lerBase }), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     const pasta = '0000000001_PROCESSO DOCUMENTAL_LESTE';
     const zip = montarZip([
       { caminho: `${pasta}/MEMORIAL/0000000001 MEMORIAL DESCRITIVO.pdf`, bytes: memorialInventado('0000000001') },
@@ -474,7 +499,7 @@ describe('estado da Parte 2: correções da revisão', { timeout: 30000 }, () =>
 
   it('UC não marcada no 5a: o assunto "UC E REDE EM ..." do kit não vira vermelho falso', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.mudarDados((d) => { d.regional = 'LESTE'; d.rede.postes = postesCertos(base); });
     const assunto = assuntoTexto(OS, partesDoAssunto(base.ler().caso!, null, metrosDaRede(base.ler().rede!)))!;
     expect(assunto).toMatch(/_PROCESSO DOCUMENTAL_REDE EM /);
@@ -493,7 +518,7 @@ describe('estado da Parte 2: correções da revisão', { timeout: 30000 }, () =>
   // revisão final (I1): a planilha baixada sem a UC marcada não chuta "UC fora" na A1
   it('UC não marcada no 5a: a planilha baixada deixa a A1 como estava e dá o amarelo do assunto', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.mudarDados((d) => { d.rede.postes = postesCertos(base); });
     const vazia = planilhaInventada({ linhaCabecalho: 4 });
     await kit.carregarPlanilha(vazia, 'Planilha Inventada_REV 09.xlsm');
@@ -517,7 +542,7 @@ describe('estado da Parte 2: o que a tela do passo 6a e do 5a usa', () => {
   const solta = (nome: string) => ({ nome, bytes: pngMinimo });
 
   it('escolherImagem troca as imagens de duas figuras; soltar imagens de novo desfaz a troca', async () => {
-    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.soltarImagens([solta('Figura 1.png'), solta('print.png')]);
     const de = () => Object.fromEntries(kit.ler().associacoes.map((a) => [a.arquivo, a.figura]));
     expect(de()).toEqual({ 'Figura 1.png': 1, 'print.png': 2 });
@@ -536,7 +561,7 @@ describe('estado da Parte 2: o que a tela do passo 6a e do 5a usa', () => {
 
   it('o memorial leva a imagem para a figura escolhida', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.soltarImagens([solta('Figura 2.png')]);
     kit.escolherImagem(1, 'Figura 2.png');
     const texto = textoDoDocx(kit.baixarMemorial().bytes);
@@ -545,14 +570,14 @@ describe('estado da Parte 2: o que a tela do passo 6a e do 5a usa', () => {
   });
 
   it('baixarMemorial({ semFiguras: true }) deixa a marca de cada figura, mesmo com imagem solta', async () => {
-    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.soltarImagens([solta('Figura 2.png')]);
     expect(textoDoDocx(kit.baixarMemorial({ semFiguras: true }).bytes)).toContain('[PREENCHER: solte a imagem da Figura 2 no site]');
     expect(textoDoDocx(kit.baixarMemorial().bytes)).not.toContain('[PREENCHER: solte a imagem da Figura 2 no site]');
   });
 
   it('cancelarUc sai do modo de clique sem mudar a UC', async () => {
-    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     kit.marcarUcNoMapa();
     kit.cancelarUc();
     expect(kit.ler().escolhendoUc).toBe(false);
@@ -562,7 +587,7 @@ describe('estado da Parte 2: o que a tela do passo 6a e do 5a usa', () => {
 
   it('baixarPacote: o KML e o SHP da Parte 1, agora com a camada da UC', async () => {
     const base = await comProjeto(DXF_OBRA);
-    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode });
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     const sem = abrirZip(kit.baixarPacote().bytes).map((a) => a.caminho);
     expect(sem.some((c) => c.includes(`/${OS} UC.`))).toBe(false);
     kit.marcarUcNoMapa();
@@ -572,5 +597,319 @@ describe('estado da Parte 2: o que a tela do passo 6a e do 5a usa', () => {
     const com = abrirZip(p.bytes).map((a) => a.caminho);
     expect(com.length).toBeGreaterThan(sem.length);
     expect(com.filter((c) => !sem.includes(c)).every((c) => c.includes(`/${OS} UC.`))).toBe(true);
+  });
+});
+
+describe('estado da Parte 2: planta (6b)', { timeout: 30000 }, () => {
+  const falso = new Uint8Array([1, 2, 3]);
+  const memorial = pdfDeTexto([['Memorial descritivo inventado da OS 0000000001']]);
+  const MODELO = readFileSync('src/planta/modelo.qgs', 'utf8');
+  const ESTADOS = JSON.parse(readFileSync('public/base/estados.json', 'utf8')) as unknown;
+  const deps = { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode, lerModelo: async () => ({ modelo: MODELO, estados: ESTADOS }) };
+
+  it('com caso pronto, o retrato traz as folhas; sem caso, null', async () => {
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), deps);
+    const p = kit.ler().planta!;
+    expect(p.folhas.length).toBeGreaterThanOrEqual(1);
+    expect(p.folhas[0]).toMatchObject({ numero: 1, detalhe: false });
+    expect(criarEstadoKit(criarEstado({ lerAreas: lerBase }), deps).ler().planta).toBeNull();
+  });
+
+  it('baixarPlanta devolve "0000000001 PLANTA.zip" com a pasta da planta dentro', async () => {
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), deps);
+    const p = await kit.baixarPlanta();
+    expect(p.nome).toBe('0000000001 PLANTA.zip');
+    const caminhos = abrirZip(p.bytes).map((a) => a.caminho);
+    expect(caminhos).toContain('0000000001 PLANTA/0000000001 PLANTA.qgz');
+    expect(caminhos).toContain('0000000001 PLANTA/LEIA-ME.txt');
+    expect(caminhos.some((c) => c.endsWith('.dxf'))).toBe(true);
+    expect(Array.isArray(p.avisos)).toBe(true);
+  });
+
+  it('sem caso, baixarPlanta rejeita com a mensagem de sempre; lerModelo que falha rejeita em português e o estado segue', async () => {
+    const vazio = criarEstadoKit(criarEstado({ lerAreas: lerBase }), deps);
+    await expect(vazio.baixarPlanta()).rejects.toThrow(/Abra o projeto|projeto/i);
+    const semRede = criarEstadoKit(await comProjeto(DXF_OBRA), { ...deps, lerModelo: async () => { throw new TypeError('Failed to fetch'); } });
+    await expect(semRede.baixarPlanta()).rejects.toThrow(/internet/);
+    await expect(semRede.baixarPlanta()).rejects.not.toThrow(/Failed to fetch/);
+    expect(semRede.ler().planta).not.toBeNull(); // o painel segue funcionando
+    const semModelo = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    await expect(semModelo.baixarPlanta()).rejects.toThrow(/modelo/);
+  });
+
+  it('falha dentro do pacote da planta chega em português, com o motivo, e o estado segue', async () => {
+    // uma malha de estados que não é GeoJSON de feições faz as camadas lançarem
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { ...deps, lerModelo: async () => ({ modelo: MODELO, estados: { quebrado: true } }) });
+    await expect(kit.baixarPlanta()).rejects.toThrow(/^Não consegui montar o pacote da planta: .+/);
+    expect(kit.ler().planta).not.toBeNull();
+  });
+
+  it('o logo da Enel guardado volta no iniciar(); apagar guarda null; o lixo no armazém é ignorado', async () => {
+    const armazem = armazemEmMemoria();
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA, armazem), { ...deps, armazem });
+    await kit.guardarLogoEnel(png);
+    expect(kit.ler().logoEnel).toEqual(png);
+    expect(armazem.dados.get('logoEnel')).toEqual(png);
+    const outro = criarEstadoKit(await comProjeto(DXF_OBRA, armazem), { ...deps, armazem });
+    expect(outro.ler().logoEnel).toBeNull();
+    await outro.iniciar();
+    expect(outro.ler().logoEnel).toEqual(png);
+    await outro.guardarLogoEnel(null);
+    expect(outro.ler().logoEnel).toBeNull();
+    armazem.dados.set('logoEnel', { qualquer: 'coisa' });
+    const terceiro = criarEstadoKit(await comProjeto(DXF_OBRA, armazem), { ...deps, armazem });
+    await terceiro.iniciar();
+    expect(terceiro.ler().logoEnel).toBeNull();
+  });
+
+  it('mudar o nome do cliente não recalcula as folhas; mexer na rede recalcula', async () => {
+    const base = await comProjeto(DXF_OBRA);
+    const kit = criarEstadoKit(base, deps);
+    const antes = kit.ler().planta!;
+    kit.mudarDados((d) => { d.interessado.nome = 'Fulano de Tal'; });
+    expect(kit.ler().planta!.folhas).toBe(antes.folhas);
+    base.marcarVao(base.ler().rede!.vaos[0].id);
+    expect(kit.ler().planta!.folhas).not.toBe(antes.folhas);
+  });
+
+  it('o logo e a empresa mudam os avisos, mas não as folhas', async () => {
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), deps);
+    const antes = kit.ler().planta!;
+    expect(antes.avisos.some((a) => a.codigo === 'PLANTA_SEM_LOGO_ENEL')).toBe(true);
+    await kit.guardarLogoEnel(png);
+    const depois = kit.ler().planta!;
+    expect(depois.folhas).toBe(antes.folhas);
+    expect(depois.avisos.some((a) => a.codigo === 'PLANTA_SEM_LOGO_ENEL')).toBe(false);
+  });
+
+  it('o kit conferido recebe a planta do caso: com o projeto aberto o amarelo "sem caso" não sai; sem ele, sai', async () => {
+    // o PDF da planta só com o título do quadro (legível): sem a planta do caso a conferência diz PLANTA_SEM_CASO
+    const pagina = [{ largura: 842, altura: 1191, itens: [{ str: 'OS 0000000001 - PLANTA GEORREFERENCIADA', x: 218, y: 1106, fimDeLinha: false }, { str: 'CARACTERÍSTICAS AMBIENTAIS', x: 106, y: 220, fimDeLinha: false }] }];
+    const zip = montarZip([{ caminho: '0000000001_PROCESSO DOCUMENTAL_LESTE/planta georref.pdf', bytes: new Uint8Array([1, 2, 3]) }]);
+    const lerItensPdf = async () => pagina;
+    const codigos = async (kit: ReturnType<typeof criarEstadoKit>) => (await kit.conferirZip(zip)).map((i) => i.codigo);
+    expect(await codigos(criarEstadoKit(criarEstado({ lerAreas: lerBase }), { ...deps, lerItensPdf }))).toContain('PLANTA_SEM_CASO');
+    expect(await codigos(criarEstadoKit(await comProjeto(DXF_OBRA), { ...deps, lerItensPdf }))).not.toContain('PLANTA_SEM_CASO');
+  });
+});
+
+describe('estado da Parte 2: fotografia, repor e comecarOutra', { timeout: 30000 }, () => {
+  const deps = { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode };
+  const novoKit = async () => {
+    const base = await comProjeto(DXF_OBRA);
+    return { base, kit: criarEstadoKit(base, deps) };
+  };
+  const kmzSo = async () => {
+    const e = criarEstado({ lerAreas: lerBase });
+    await e.carregarKmz(bytesDe('x'), 'Areas_Rev1.kmz');
+    return e;
+  };
+
+  it('fotografia sem projeto é null', async () => {
+    const kit = criarEstadoKit(criarEstado({ lerAreas: lerBase }), deps);
+    expect(await kit.fotografia()).toBeNull();
+  });
+
+  it('fotografia → repor num estado novo devolve o mesmo', async () => {
+    const { base, kit } = await novoKit();
+    kit.mudarDados((d) => {
+      d.interessado = { nome: 'Fulano de Tal', endereco: 'Sítio Inventado, s/n', bairro: 'Zona rural', cep: '00000-000' };
+    });
+    kit.marcarUcNoMapa();
+    kit.clicarNoMapa([500060, 9500080]);
+    const v = base.ler().rede!.vaos[0];
+    base.marcarVao(v.id, { tipo: 'BT', situacao: 'novo' });
+    kit.soltarImagens([{ nome: 'Figura 1.png', bytes: new Uint8Array([1, 2]) }, { nome: 'Figura 2.png', bytes: new Uint8Array([3, 4]) }]);
+    kit.escolherImagem(1, 'Figura 2.png');
+    kit.soltarArquivos([{ nome: 'ART 1.pdf', bytes: new Uint8Array([9, 9]) }, { nome: 'outro.pdf', bytes: new Uint8Array([8]) }]);
+    kit.mudarPapel('outro.pdf', 'cvt');
+
+    const foto = (await kit.fotografia())!;
+    expect(foto.os).toBe(OS);
+    expect(foto.versao).toBe(1);
+    expect(foto.projeto.nome).toBe('obra.dxf');
+    expect(foto.caso.projetoHash).not.toBe('');
+    expect(Math.abs(foto.guardadoEm - Date.now())).toBeLessThan(5000);
+
+    const base2 = await kmzSo();
+    const kit2 = criarEstadoKit(base2, deps);
+    await kit2.repor(foto);
+
+    const a = kit.ler(); const b = kit2.ler();
+    expect(b.dados).toEqual(a.dados);
+    expect(b.uc).toEqual(a.uc);
+    expect(b.associacoes).toEqual(a.associacoes);
+    expect(b.soltos.map((s) => [s.nome, s.papel, [...s.bytes]])).toEqual(a.soltos.map((s) => [s.nome, s.papel, [...s.bytes]]));
+    expect(b.avisosDados.some((x) => x.codigo === 'CASO_OUTRO_PROJETO')).toBe(false);
+    expect(base2.ler().rede!.vaos.map((x) => [x.id, x.tipo, x.situacao])).toEqual(base.ler().rede!.vaos.map((x) => [x.id, x.tipo, x.situacao]));
+    expect(base2.ler().projeto?.os).toBe(OS);
+  });
+
+  it('repor com projeto que não lê rejeita e deixa a tela vazia', async () => {
+    const { kit } = await novoKit();
+    const foto = (await kit.fotografia())!;
+    const base2 = await kmzSo();
+    const kit2 = criarEstadoKit(base2, deps);
+    await expect(kit2.repor({ ...foto, projeto: { nome: 'obra.dxf', bytes: bytesDe('lixo') } })).rejects.toThrow(/projeto/i);
+    expect(base2.ler().projeto).toBeNull();
+    expect(kit2.ler().dados).toEqual(dadosVazios());
+  });
+
+  it('repor com outra obra aberta e projeto que não lê rejeita e deixa a tela vazia', async () => {
+    const { kit } = await novoKit();
+    const foto = (await kit.fotografia())!;
+    const { base, kit: aberto } = await novoKit();
+    aberto.mudarDados((d) => { d.interessado.nome = 'Fulano de Tal'; });
+    await expect(aberto.repor({ ...foto, projeto: { nome: 'obra.dxf', bytes: bytesDe('lixo') } })).rejects.toThrow(/projeto/i);
+    expect(base.ler().projeto).toBeNull();
+    expect(aberto.ler().dados).toEqual(dadosVazios());
+  });
+
+  it('projeto aberto pelo usuário no meio do repor: o repor desiste e não põe o guardado por cima', async () => {
+    const { kit } = await novoKit();
+    kit.mudarDados((d) => { d.interessado.nome = 'Guardado'; });
+    kit.soltarArquivos([{ nome: 'ART 1.pdf', bytes: new Uint8Array([9]) }]);
+    const foto = (await kit.fotografia())!;
+    const base2 = await kmzSo();
+    const kit2 = criarEstadoKit(base2, deps);
+    const repondo = kit2.repor(foto);
+    const dele = base2.carregarProjeto(DXF_COM_UC, 'dele.dxf', '0000000009');
+    await expect(repondo).rejects.toBeInstanceOf(ReposicaoDesistida);
+    await dele;
+    expect(base2.ler().projeto?.os).toBe('0000000009');
+    expect(kit2.ler().dados.interessado.nome).toBe('');
+    expect(kit2.ler().soltos).toEqual([]);
+  });
+
+  it('projeto aberto pelo usuário enquanto o repor calcula o hash: o repor desiste', async () => {
+    const { kit } = await novoKit();
+    kit.mudarDados((d) => { d.interessado.nome = 'Guardado'; });
+    const foto = (await kit.fotografia())!;
+    const base2 = await kmzSo();
+    let dele: Promise<void> | null = null;
+    let soltou = false;
+    let armado = false; // o carregarProjeto do repor já terminou
+    // o projeto guardado já entrou e o repor pede os bytes para o hash: é aí que o usuário solta o dele
+    const espiao: Estado = {
+      ...base2,
+      carregarProjeto: async (bytes, nome, os) => { await base2.carregarProjeto(bytes, nome, os); armado = true; },
+      projetoAberto: () => {
+        const r = base2.projetoAberto();
+        if (armado && !soltou && r && base2.ler().projeto?.os === OS) {
+          soltou = true;
+          dele = base2.carregarProjeto(DXF_COM_UC, 'dele.dxf', '0000000009');
+        }
+        return r;
+      },
+    };
+    const kit2 = criarEstadoKit(espiao, deps);
+    await expect(kit2.repor(foto)).rejects.toBeInstanceOf(ReposicaoDesistida);
+    expect(dele).not.toBeNull();
+    await dele;
+    expect(base2.ler().projeto?.os).toBe('0000000009');
+    expect(kit2.ler().dados.interessado.nome).toBe('');
+  });
+
+  it('comecarOutra limpa a obra e mantém empresa e RT', async () => {
+    const { base, kit } = await novoKit();
+    await kit.guardarEmpresa(EMPRESA);
+    await kit.guardarRt(RT);
+    kit.mudarDados((d) => { d.interessado.nome = 'Fulano de Tal'; });
+    kit.marcarUcNoMapa();
+    kit.clicarNoMapa([500060, 9500080]);
+    kit.soltarImagens([{ nome: 'Figura 1.png', bytes: new Uint8Array([1]) }]);
+    kit.soltarArquivos([{ nome: 'ART 1.pdf', bytes: new Uint8Array([9]) }]);
+    kit.comecarOutra();
+    const r = kit.ler();
+    expect(base.ler().projeto).toBeNull();
+    expect(base.ler().base).not.toBeNull();
+    expect(r.dados).toEqual(dadosVazios());
+    expect(r.uc).toBeNull();
+    expect(r.associacoes).toEqual([]);
+    expect(r.soltos).toEqual([]);
+    expect(r.conferencia).toBeNull();
+    expect(r.avisosDados.some((x) => x.codigo === 'CASO_OUTRO_PROJETO')).toBe(false);
+    expect(r.empresa).toEqual(EMPRESA);
+    expect(r.rt).toEqual(RT);
+  });
+});
+
+
+describe('estado: relatório do GOM', { timeout: 30000 }, () => {
+  const gomFicticio = () => new Uint8Array(readFileSync(new URL('./dados/gom-ficticio.xls', import.meta.url)));
+
+  it('carregarGom com o fictício preenche e tirarGom só apaga o orçamento', async () => {
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    kit.mudarDados((d) => { d.interessado.nome = 'Fulano'; d.rede.caboMT = 'X'; });
+    let avisos = 0;
+    kit.aoMudar(() => { avisos++; });
+    kit.carregarGom(gomFicticio(), 'gom.xls');
+    expect(avisos).toBe(1);
+    const d = kit.ler().dados;
+    expect(kit.ler().erroGom).toBeNull();
+    expect(d.gom?.os).toBe('0000000001');
+    expect(d.gom?.nome).toBe('gom.xls');
+    expect(d.rede.caboMT).toBe('CAA 1/0 AWG');
+    expect(d.rede.postes).toEqual([{ altura: 12, daN: 600, quantidade: 6 }]);
+    expect(d.retirada.postes).toBe(2);
+    expect(d.interessado.nome).toBe('Fulano');
+    expect(kit.ler().avisosDados.some((a) => a.codigo === 'GOM_OUTRA_OS')).toBe(false);
+    kit.tirarGom();
+    expect(avisos).toBe(2);
+    expect(kit.ler().dados.gom).toBeNull();
+    expect(kit.ler().dados.rede.caboMT).toBe('CAA 1/0 AWG');
+    expect(kit.ler().dados.retirada.postes).toBe(2);
+  });
+
+  it('carregarGom com bytes de html dá erroGom e não muda os dados', async () => {
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    kit.mudarDados((d) => { d.rede.caboMT = 'X'; });
+    const antes = kit.ler().dados;
+    kit.carregarGom(new TextEncoder().encode('<html><body>nada</body></html>'), 'x.xls');
+    expect(kit.ler().erroGom).toBe(TEXTOS_GOM.naoEhXls);
+    expect(kit.ler().dados).toBe(antes);
+    kit.carregarGom(gomFicticio(), 'gom.xls');
+    expect(kit.ler().erroGom).toBeNull();
+  });
+
+  it('caso salvo: sem gom abre com null; gom malformado é recusado; gom válido volta igual', async () => {
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    const bom = JSON.parse((await kit.salvarCaso()).texto);
+    delete bom.dados.gom;
+    await kit.abrirCaso(JSON.stringify(bom));
+    expect(kit.ler().erro).toBeNull();
+    expect(kit.ler().dados.gom).toBeNull();
+
+    await kit.abrirCaso(JSON.stringify({ ...bom, dados: { ...bom.dados, gom: { nome: 'a', os: null, estruturas: 'x', materiais: [] } } }));
+    expect(kit.ler().erro).toBe(TEXTOS_CASO_SALVO.naoEhCaso);
+    await kit.abrirCaso(JSON.stringify({ ...bom, dados: { ...bom.dados, gom: { nome: 'a', os: null, estruturas: [{ apartado: 4, codigo: 'a', descricao: 'b', quantidade: 1, unidade: null }], materiais: [] } } }));
+    expect(kit.ler().erro).toBe(TEXTOS_CASO_SALVO.naoEhCaso);
+
+    kit.carregarGom(gomFicticio(), 'gom.xls');
+    const esperado = kit.ler().dados.gom;
+    const salvo = (await kit.salvarCaso()).texto;
+    const kit2 = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    await kit2.abrirCaso(salvo);
+    expect(kit2.ler().erro).toBeNull();
+    expect(kit2.ler().dados.gom).toEqual(esperado);
+    expect(JSON.parse(salvo).versao).toBe(1);
+  });
+
+  it('comecarOutra limpa o erroGom da obra anterior', async () => {
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    kit.carregarGom(new TextEncoder().encode('<html></html>'), 'x.xls');
+    expect(kit.ler().erroGom).not.toBeNull();
+    kit.comecarOutra();
+    expect(kit.ler().erroGom).toBeNull();
+  });
+
+  it('fotografia → repor guarda o orçamento do GOM', async () => {
+    const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    kit.carregarGom(new Uint8Array(readFileSync(new URL('./dados/gom-ficticio.xls', import.meta.url))), 'gom.xls');
+    const foto = (await kit.fotografia())!;
+    const kit2 = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    await kit2.repor(foto);
+    expect(kit2.ler().dados.gom).toEqual(kit.ler().dados.gom);
+    expect(kit2.ler().dados.gom?.os).toBe('0000000001');
   });
 });

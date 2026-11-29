@@ -208,6 +208,16 @@ describe('conferirZip: cópias estragadas, uma por teste', () => {
     }
   });
 
+  it('o FIGURAS.kmz do site no zip: PAR amarelo dizendo que é das figuras e que o órgão não pede', () => {
+    const r = conferirZip(montarZip([...base, { caminho: `${OS} FIGURAS.kml`, bytes: enc.encode(gravarKml(lagoa)) }]));
+    expect(vermelhos(r)).toEqual([]);
+    const it = r.find((i) => i.codigo === 'PAR');
+    expect(it?.nivel).toBe('amarelo');
+    expect(it?.titulo).toContain('figuras do memorial');
+    expect(it?.titulo).not.toContain('confira se é sobra');
+    expect(it?.comoCorrigir).toContain('Tire');
+  });
+
   it('.shx solto, sem o .shp e sem KML: SHP_INCOMPLETO amarelo, como sobra', () => {
     const solto = { caminho: `${OS} SHAPEFILE/${OS} RIACHO.shx`, bytes: base.find((a) => a.caminho === `${OS} SHAPEFILE/${OS} POSTES.shx`)!.bytes };
     const r = conferirZip(montarZip([...base, solto]));

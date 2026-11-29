@@ -13,7 +13,26 @@ const SEGMENTOS = 4;
 /** Troca os caracteres que o Windows não aceita em nome de arquivo por espaço. */
 export const nomeDeArquivo = (nome: string): string => nome.replace(/[\/:*?"<>|]/g, ' ');
 
-const poligonosDe = (poligonos: Pt[][][]): Geometria[] =>
+/**
+ * A água de uma APP confirmada, achada em `base.areas` pelo `aguaId`. Área que não é APP, ou APP sem `aguaId`: `null`.
+ * Sem `base`, ou sem a água lá, dá erro (kit sem a água seria um kit incompleto em silêncio).
+ */
+export function aguaDaApp(a: AreaProtegida | AreaConfirmada, base?: BaseAreas): AreaProtegida | null {
+  if (!('aguaId' in a) || a.aguaId === undefined) return null;
+  if (!base) throw new Error('Falta a base de áreas para a água da APP confirmada.');
+  const agua = base.areas.find((x) => x.id === a.aguaId);
+  if (!agua) throw new Error('A água da APP confirmada não está na base de áreas.');
+  return agua;
+}
+
+/** A faixa da intervenção: buffer(trechos, FAIXA/2) com ponta reta, em polígonos. Sem trecho, lista vazia. */
+export function poligonosDaFaixa(iv: Intervencao): Geometria[] {
+  if (iv.trechos.length === 0) return [];
+  const faixa = G.uniao(iv.trechos.map((t) => G.engrossa(G.linha(t.pts), FAIXA[t.tipo] / 2, SEGMENTOS, 'reta')));
+  return G.poligonos(faixa).map((aneis): Geometria => ({ t: 'poligono', aneis }));
+}
+
+export const poligonosDe = (poligonos: Pt[][][]): Geometria[] =>
   poligonos.filter((an) => an.length > 0 && an[0].length >= 4).map((aneis) => ({ t: 'poligono', aneis }));
 
 /**
@@ -67,10 +86,8 @@ export function montarCamadas(os: string, caso: Caso, rede: Rede, extras: Camada
     const parte = unico(a.nome);
     nomesDasAreas.set(iv, parte);
     camada(parte, 'poligono', [{ name: a.nome, geometria: poligonosDe(a.poligonos) }]);
-    if ('aguaId' in a && a.aguaId !== undefined && !aguasFeitas.has(a.aguaId)) {
-      if (!base) throw new Error('Falta a base de áreas para a água da APP confirmada.');
-      const agua = base.areas.find((x) => x.id === a.aguaId);
-      if (!agua) throw new Error('A água da APP confirmada não está na base de áreas.');
+    const agua = aguaDaApp(a, base);
+    if (agua && !aguasFeitas.has(agua.id)) {
       aguasFeitas.add(agua.id);
       if (agua.poligonos.length) camada(unico(agua.nome), 'poligono', [{ name: agua.nome, geometria: poligonosDe(agua.poligonos) }]);
       else if (agua.linhas.length) camada(unico(agua.nome), 'linha', [{ name: agua.nome, geometria: agua.linhas.map((pts) => ({ t: 'linha', pts })) }]);
@@ -80,8 +97,7 @@ export function montarCamadas(os: string, caso: Caso, rede: Rede, extras: Camada
   // 4. faixa da intervenção: a área dela é o que dá os hectares
   for (const iv of caso.intervencoes) {
     if (iv.trechos.length === 0) continue;
-    const faixa = G.uniao(iv.trechos.map((t) => G.engrossa(G.linha(t.pts), FAIXA[t.tipo] / 2, SEGMENTOS, 'reta')));
-    const polis = G.poligonos(faixa).map((aneis): Geometria => ({ t: 'poligono', aneis }));
+    const polis = poligonosDaFaixa(iv);
     if (polis.length === 0) continue;
     const parte = unico(`REDE EM ${nomesDasAreas.get(iv)} - POLÍGONO`);
     camada(parte, 'poligono', [{ name: parte, geometria: polis }]);

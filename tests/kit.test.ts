@@ -21,6 +21,10 @@ import type { CamadaKit } from '../src/nucleo/shp.ts';
 import type { SituacaoUc } from '../src/nucleo/uc.ts';
 import type { Poste, Pt, Rede, TipoRede, Vao } from '../src/nucleo/tipos.ts';
 import { TEXTOS_KIT } from '../src/regras/textos-memorial.ts';
+import { TEXTOS_KIT_PLANTA } from '../src/regras/textos-planta.ts';
+import { gravarMarca } from '../src/nucleo/planta-marca.ts';
+import { nomeDaImagem } from '../src/nucleo/planta-dxf.ts';
+import type { LerItensPdf } from '../src/nucleo/pdf-texto.ts';
 
 // tudo inventado, em metros, perto de (500000, 9500000)
 const OS = '0000000001';
@@ -106,9 +110,17 @@ const soltosDoKit = (memorial: Uint8Array = memorialPdf): ArquivoSolto[] => [
   solto('SOB 0000000001_Planilha Inventada_REV 09_20.03.2026.pdf'),
   solto('autorização poda.pdf'),
 ];
-const ctx: ContextoTexto & { lerPdf: typeof lerPdfNoNode; temPoda: boolean; ucEmArea: boolean; assunto: string | null } = {
+// a planta PDF dos testes: uma página só com a linha de crédito (a marca do site, ou sem marca); o PDF dos soltos é falso
+const paginaComMarca = (marca: string | null): Awaited<ReturnType<LerItensPdf>> =>
+  [{ largura: 842, altura: 1191, itens: [{ str: `Imagem: Esri · Kit Ambiental${marca ? ` · ${marca}` : ''}`, x: 243, y: 424, fimDeLinha: false }] }];
+const lerPlantaCom = (marca: string | null): LerItensPdf => async () => paginaComMarca(marca);
+const MARCA_3 = gravarMarca({ os: OS, escalas: [5000, 5000, 10000], assinada: true });
+const ctx: ContextoTexto & {
+  lerPdf: typeof lerPdfNoNode; temPoda: boolean; ucEmArea: boolean; assunto: string | null; lerItensPdf: LerItensPdf; planta: null;
+} = {
   os: OS, caso, rede: REDE, nomesDaBase: [LONGE.nome], arvores: [MANGUEIRA], limpeza: [], municipioKmz: 'Eusébio', rt: RT, metrosZip: null,
   uc: null, lerPdf: lerPdfNoNode, temPoda: true, ucEmArea: false, assunto: null,
+  lerItensPdf: lerPlantaCom(null), planta: null,
 };
 const kit = (soltos: ArquivoSolto[]): Uint8Array => montarKit({ os: OS, regional: 'LESTE', soltos, camadas }).bytes;
 const de = (itens: ItemConferencia[], nivel: ItemConferencia['nivel']): ItemConferencia[] => itens.filter((i) => i.nivel === nivel);
@@ -129,6 +141,15 @@ describe('reconhecer', () => {
     expect(reconhecer('autorização poda.pdf')).toBe('poda');
     expect(reconhecer('CCU do cliente.pdf')).toBe('regularidade');
     expect(reconhecer('foto.jpg')).toBeNull();
+  });
+
+  it('imagem da planta: PLANTA ou GEORREF no nome, em png, jpg, jpeg, tif ou tiff; outra imagem fica null', () => {
+    for (const e of ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'PNG']) expect(reconhecer(`0000000001 PLANTA GEORREFERENCIADA FOLHA 1.${e}`), e).toBe('planta-imagem');
+    expect(reconhecer('georref folha 2.png')).toBe('planta-imagem');
+    expect(reconhecer('planta2.png')).toBe('planta-imagem');
+    expect(reconhecer('0000000001 CVT.jpg')).toBeNull();
+    expect(reconhecer('foto.png')).toBeNull();
+    expect(nomeNoKit('planta-imagem', OS, 'pasta/0000000001 PLANTA GEORREFERENCIADA FOLHA 2.png')).toBe('0000000001 PLANTA GEORREFERENCIADA FOLHA 2.png');
   });
 
   it('palavra só vale inteira: "parte" não é ART, e o que não se reconhece fica null', () => {
@@ -239,7 +260,8 @@ describe('conferirKit', { timeout: 30_000 }, () => {
   it('kit montado pelo site, com memorial PDF e planilha preenchida: sem vermelho', async () => {
     const itens = await conferirKit(kit(soltosDoKit()), ctx);
     expect(de(itens, 'vermelho')).toEqual([]);
-    expect(de(itens, 'amarelo')).toEqual([]);
+    // o PDF da planta dos soltos é falso (sem quadro): só os avisos dela ficam amarelos
+    expect(de(itens, 'amarelo').filter((i) => !i.codigo.startsWith('PLANTA_'))).toEqual([]);
     // a lista de documentos da Parte 1 sai: fica só a do §8.1, um verde
     expect(itens.filter((i) => i.codigo === 'DOCUMENTOS').map((i) => i.nivel)).toEqual(['verde']);
     // a conferência do texto e a da planilha rodaram
@@ -347,5 +369,74 @@ describe('conferirKit', { timeout: 30_000 }, () => {
   it('arquivo que não é zip: o vermelho da Parte 1', async () => {
     const itens = await conferirKit(falso, ctx);
     expect(itens.map((i) => [i.nivel, i.codigo])).toEqual([['vermelho', 'ZIP']]);
+  });
+});
+
+describe('conferirKit: imagens da planta', { timeout: 30_000 }, () => {
+  const imagem = (n: number, ext = 'png'): ArquivoSolto => ({ nome: nomeDaImagem(OS, n).replace(/\.png$/, `.${ext}`), bytes: falso, papel: 'planta-imagem' });
+  const tres = [imagem(1), imagem(2), imagem(3)];
+  const com = (marca: string | null, extras: ArquivoSolto[]) => conferirKit(kit([...soltosDoKit(), ...extras]), { ...ctx, lerItensPdf: lerPlantaCom(marca) });
+  const imagens = (itens: ItemConferencia[]): ItemConferencia[] => itens.filter((i) => i.codigo.startsWith('PLANTA_IMAGEM'));
+
+  it('3 imagens de 3 folhas entram no zip com o mesmo nome e não dão vermelho de imagem', async () => {
+    const zip = kit([...soltosDoKit(), ...tres]);
+    const caminhos = abrirZip(zip).map((a) => a.caminho);
+    for (let n = 1; n <= 3; n++) expect(caminhos).toContain(`${pastaDoKit(OS, 'LESTE')}/${nomeDaImagem(OS, n)}`);
+    expect(imagens(await com(MARCA_3, tres)).filter((i) => i.nivel !== 'verde')).toEqual([]);
+  });
+
+  it('falta a imagem da folha 2: vermelho dizendo FOLHA 2', async () => {
+    const itens = await com(MARCA_3, [imagem(1), imagem(3)]);
+    const v = imagens(itens).filter((i) => i.nivel === 'vermelho');
+    expect(v).toHaveLength(1);
+    expect(`${v[0].titulo} ${v[0].porque}`).toContain('FOLHA 2');
+    expect(v[0].porque).toContain(nomeDaImagem(OS, 2));
+  });
+
+  it('renomeada para planta2.png: vermelho da folha 2', async () => {
+    const itens = await com(MARCA_3, [imagem(1), { nome: 'planta2.png', bytes: falso, papel: 'planta-imagem' }, imagem(3)]);
+    const v = imagens(itens).filter((i) => i.nivel === 'vermelho');
+    expect(v).toHaveLength(1);
+    expect(v[0].porque).toContain('FOLHA 2');
+  });
+
+  it('nome em outra caixa e extensão jpg/tif contam; faltando todas, um vermelho por folha', async () => {
+    const outras: ArquivoSolto[] = [
+      { nome: nomeDaImagem(OS, 1).toLowerCase().replace('.png', '.JPG'), bytes: falso, papel: 'planta-imagem' }, imagem(2, 'tif'), imagem(3, 'jpeg'),
+    ];
+    expect(imagens(await com(MARCA_3, outras)).filter((i) => i.nivel === 'vermelho')).toEqual([]);
+    expect(imagens(await com(MARCA_3, [])).filter((i) => i.nivel === 'vermelho')).toHaveLength(3);
+  });
+
+  it('duas imagens com o mesmo caminho nunca entram no zip em silêncio (o soltarArquivos já troca pelo nome)', () => {
+    const duas = [imagem(1), imagem(1)];
+    expect(() => kit([...soltosDoKit(), ...duas])).toThrow(/repetid/i); // o núcleo nunca grava duas com o mesmo caminho
+  });
+
+  it('planta de fora (sem marca) com um PNG qualquer: sem vermelho de imagem', async () => {
+    const itens = await com(null, [{ nome: 'planta de fora.png', bytes: falso, papel: 'planta-imagem' }]);
+    expect(imagens(itens)).toEqual([]);
+  });
+
+  it('planta de fora sem nenhuma imagem: amarelo para conferir se o DWG mostra o mapa', async () => {
+    const a = imagens(await com(null, []));
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ nivel: 'amarelo', titulo: TEXTOS_KIT_PLANTA.semImagemTitulo });
+  });
+
+  it('PDF da planta que o pdf.js não abre: amarelo com o erro, nunca vermelho de imagem', async () => {
+    const itens = await conferirKit(kit([...soltosDoKit(), ...tres]), { ...ctx, lerItensPdf: async () => { throw new Error('PDF quebrado'); } });
+    const a = itens.filter((i) => i.codigo === 'PLANTA_PDF_NAO_ABRE');
+    expect(a).toHaveLength(1);
+    expect(a[0].nivel).toBe('amarelo');
+    expect(a[0].porque).toContain('PDF quebrado');
+    expect(imagens(itens).filter((i) => i.nivel === 'vermelho')).toEqual([]);
+  });
+
+  it('kit sem planta PDF: só o vermelho do obrigatório, sem erro a mais e sem ler a planta', async () => {
+    const itens = await conferirKit(kit(soltosDoKit().filter((s) => s.nome !== 'planta georref.pdf')), { ...ctx, lerItensPdf: async () => { throw new Error('não devia ler a planta'); } });
+    expect(de(itens, 'vermelho')).toHaveLength(1);
+    expect(de(itens, 'vermelho')[0].titulo).toMatch(/Planta georreferenciada em PDF/);
+    expect(itens.some((i) => i.codigo.startsWith('PLANTA_'))).toBe(false);
   });
 });

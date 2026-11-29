@@ -7,6 +7,7 @@ import type { ItemConferencia } from '../nucleo/conferir.ts';
 import { lerImagem } from '../nucleo/docx.ts';
 import { numeroDoNome } from '../nucleo/figuras.ts';
 import { coordTexto, metrosTexto } from '../nucleo/formato.ts';
+import { cabosDoGom, postesDoGom, postesRetirarDoGom } from '../nucleo/gom.ts';
 import { nomeNoKit, pastaDoKit, type Papel } from '../nucleo/kit.ts';
 import {
   finalidadePadrao, metrosDaRede, postesNovos, regionalSugerida,
@@ -17,6 +18,7 @@ import type { Aviso, TipoRede } from '../nucleo/tipos.ts';
 import { TEXTOS_PLANILHA } from '../regras/planilha.ts';
 import { PORQUE_AVISO } from '../regras/textos.ts';
 import { TEXTOS_CASO_SALVO, TEXTOS_MEMORIAL, TEXTOS_PAINEL_KIT as TP } from '../regras/textos-memorial.ts';
+import { criarPassoPlanta } from './painel-planta.ts';
 import { ERRO_APP_PENDENTE, ERRO_ARVORE_SEM_PONTO, ERRO_AVISO_VERMELHO, type Estado, type Retrato } from './estado.ts';
 import type { EstadoKit, RetratoKit } from './estado-kit.ts';
 import {
@@ -30,6 +32,8 @@ export interface OpcoesPainelKit {
   salvar?: Salvar;
   /** Onde ficam "Salvar o caso" e "Abrir caso salvo" (o cabeçalho do painel). */
   topo?: HTMLElement | null;
+  /** Avisa quando o passo 6b (Planta) abre ou fecha: o mapa desenha as folhas só com ele aberto. */
+  aoPlantaAberta?(aberta: boolean): void;
 }
 
 const TIPO_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -42,6 +46,7 @@ const PASSOS_KIT = [
   { id: '5b', titulo: 'Dados da obra' },
   { id: '6', titulo: 'Baixar' },
   { id: '6a', titulo: 'Figuras' },
+  { id: '6b', titulo: 'Planta' },
   { id: '7', titulo: 'Montar o kit' },
   { id: '8', titulo: 'Conferir um zip' },
 ];
@@ -57,6 +62,7 @@ const PAPEIS: [Papel, string, string][] = [ // papel, nome na tela, extensão de
   ['memorial-pdf', 'Memorial em PDF', 'pdf'], ['memorial-docx', 'Memorial em Word', 'docx'], ['art', 'ART', 'pdf'], ['cvt', 'CVT', 'pdf'],
   ['cad-dwg', 'Projeto (CAD) em DWG', 'dwg'], ['cad-pdf', 'Projeto (CAD) em PDF', 'pdf'],
   ['planta-dwg', 'Planta georreferenciada em DWG', 'dwg'], ['planta-pdf', 'Planta georreferenciada em PDF', 'pdf'],
+  ['planta-imagem', 'Imagem da planta (uma por folha)', 'png'],
   ['planilha-xlsm', 'Planilha Padrão (.xlsm)', 'xlsm'], ['planilha-pdf', 'Planilha Padrão em PDF', 'pdf'],
   ['poda', 'Autorização de poda', 'pdf'], ['regularidade', 'Documento de regularidade do cliente', 'pdf'],
 ];
@@ -81,9 +87,19 @@ const TITULO_AVISO_KIT: Record<string, string> = {
   PLANILHA_COLUNA_NOVA: 'Coluna nova na planilha',
   PLANILHA_SEM_ASSINATURA: 'Planilha sem assinatura',
   PLANILHA_JA_ASSINADA: 'Planilha já assinada',
+  PLANTA_ESCALA: 'Escala muito pequena',
+  PLANTA_QUADRO: 'Quadro em mais de uma folha',
+  PLANTA_SEM_LOGO_ENEL: 'Sem o logo da Enel',
+  PLANTA_SEM_UC: 'Sem a UC',
+  PLANTA_SEM_INICIO_FIM: 'Sem início e fim da rede',
+  PLANTA_SEM_ALIMENTADOR: 'Sem o alimentador',
+  PLANTA_SEM_ASSINATURA: 'Planta sem assinatura',
+  PLANTA_SEM_MUNICIPIO: 'Município fora do KMZ',
+  GOM_OUTRA_OS: 'Relatório de outra OS',
+  GOM_VAZIO: 'Relatório sem estrutura nem material',
 };
 // em que seção do 5b cada aviso dos dados aparece
-const SECAO_DO_AVISO: Record<string, string> = { CEP_VAZIO: 'interessado', MUNICIPIO_EDITADO: 'obra', FASES_VAZIAS: 'finalidade', POSTES_NAO_BATEM: 'rede' };
+const SECAO_DO_AVISO: Record<string, string> = { CEP_VAZIO: 'interessado', MUNICIPIO_EDITADO: 'obra', FASES_VAZIAS: 'finalidade', POSTES_NAO_BATEM: 'rede', GOM_OUTRA_OS: 'gom', GOM_VAZIO: 'gom' };
 
 const mensagem = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const plural = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`;
@@ -143,6 +159,7 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
   let painel: Painel | null = null;
 
   const redesenhar = () => { painel?.desenhar(); };
+  let plantaAberta = false;
 
   // outro projeto ou outro caso: o que a tela guardou do anterior (resultados, seções abertas, escolhas) sai
   function zerarDaObra() {
@@ -156,6 +173,7 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
     zip8 = null; dxf8 = null; conferencia8 = null; erroConferir = null;
     secoes.clear(); escritos.clear();
     ucMarcada = 0; trocandoUc = false;
+    planta.zerar();
   }
   // roda antes de cada desenho (é o primeiro a ouvir o estado)
   function sincronizar() {
@@ -274,7 +292,15 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
     const retirada = d.retirada.nenhuma || d.retirada.postes > 0 || Object.values(d.retirada.metros).some((x) => (x ?? 0) > 0);
     const novos = r.rede ? postesNovos(r.rede) : 0;
     const faltaCabo = [m.MT + m.CONJ > 0 && vazio(d.rede.caboMT) ? 'o cabo da MT' : '', m.BT + m.CONJ > 0 && vazio(d.rede.caboBT) ? 'o cabo da BT' : ''].filter(Boolean);
+    const G = d.gom;
+    const aviGom = avisos('gom');
+    const pilGom: Pilula = !G ? { classe: 'am', texto: 'sem relatório' } // não trava nada: o relatório é opcional
+      : aviGom.some((a) => a.nivel === 'vermelho') ? { classe: 'verm', texto: 'outra OS' }
+        : aviGom.length ? { classe: 'am', texto: 'confira o aviso' } : { classe: 'ok', texto: 'do GOM' };
+    const resumoGom = !G ? 'preenche a rede, os postes e as tabelas de materiais'
+      : `${G.os ? `OS ${G.os} · ` : ''}${plural(G.estruturas.filter((i) => i.apartado === 1).length, 'estrutura', 'estruturas')} e ${plural(G.materiais.filter((i) => i.apartado === 1).length, 'material', 'materiais')} a implantar · ${[...G.estruturas, ...G.materiais].filter((i) => i.apartado === 3).length} a retirar`;
     return new Map([
+      ['gom', { pil: pilGom, resumo: resumoGom }],
       ['interessado', {
         pil: comAviso('interessado', falta([vazio(I.nome) ? 'o nome' : '', vazio(I.endereco) ? 'o endereço' : '', vazio(I.bairro) ? 'o bairro' : '', vazio(I.cep) ? 'o CEP' : ''].filter(Boolean))),
         resumo: I.nome.trim() || 'nome, endereço e CEP do cliente',
@@ -456,8 +482,8 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
     if (d !== dadosVistos) { if (!mexendo) escritos.clear(); dadosVistos = d; }
     const est = estadoDasSecoes(r, k);
     const ids = [...est.keys()];
-    const primeira = ids.find((id) => est.get(id)!.pil.classe !== 'ok');
-    const padrao = (id: string) => est.get(id)!.pil.classe === 'verm' || id === primeira;
+    const primeira = ids.find((id) => id !== 'gom' && est.get(id)!.pil.classe !== 'ok');
+    const padrao = (id: string) => est.get(id)!.pil.classe === 'verm' || id === primeira || (id === 'gom' && !d.gom);
     const avisos = (s: string) => k.avisosDados.filter((a) => SECAO_DO_AVISO[a.codigo] === s).map((a) => avisoKit(a));
     const S = (id: string, titulo: string, dentro: Filho[]) => secao(id, titulo, est.get(id)!.resumo, est.get(id)!.pil, padrao(id), dentro);
     const m = metros(r);
@@ -465,6 +491,11 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
     const soma = d.rede.postes.reduce((s, p) => s + p.quantidade, 0);
     const confirmadas = r.apps.filter((a) => a.resposta === 'confirmada');
     const sugerida = regionalSugerida(d.obra.municipio.trim() || r.caso?.municipio || '');
+    const G = d.gom;
+    const lerGom = (f: File) => void lerBytes(f).then((b) => { kit.carregarGom(b, f.name); });
+    const veio = (ok: boolean): Filho => (G && ok ? h('span', { class: 'nota' }, 'veio do GOM') : null);
+    const cabos = G ? cabosDoGom(G) : null;
+    const postesIguais = !!G && d.rede.postes.length > 0 && JSON.stringify(postesDoGom(G)) === JSON.stringify(d.rede.postes);
     const outros = k.avisosDados.filter((a) => !SECAO_DO_AVISO[a.codigo] && a.codigo !== 'CASO_OUTRO_PROJETO');
 
     const postes = h('table', { class: 'postes', 'aria-labelledby': 'rot-postes' },
@@ -482,6 +513,19 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
     return [
       h('p', { class: 'ajuda' }, 'O que você digitar aqui vai para o memorial e para a planilha. ', h('strong', {}, 'Os dados do cliente não ficam guardados'), ' quando a página fecha, a não ser que você salve o caso.'),
       ...outros.map((a) => avisoKit(a)),
+      S('gom', 'Orçamento do GOM', [
+        k.erroGom ? h('p', { class: 'erro', role: 'alert' }, k.erroGom) : null,
+        G
+          ? h('div', { class: 'arquivo' },
+            h('div', {}, h('div', { class: 'nome' }, G.nome), h('div', { class: 'det' }, est.get('gom')!.resumo)),
+            h('div', { class: 'acoes' },
+              (() => { const t = botaoTrocar('.xls', lerGom, 'Escolher outro Relatório de Gestão da Obra (.xls)'); t.querySelector('button')!.setAttribute('aria-label', 'trocar o relatório do GOM'); return t; })(),
+              h('button', { type: 'button', class: 'link', 'aria-label': 'tirar o relatório do GOM', onclick: () => kit.tirarGom() }, 'tirar o relatório')))
+          : h('div', {},
+            h('p', { class: 'ajuda' }, 'Solte o Relatório de Gestão da Obra (.xls) do GOM: ele preenche a rede, os postes e as tabelas de materiais do memorial.'),
+            zona('Arraste aqui o Relatório de Gestão da Obra (.xls), ou clique para escolher.', '.xls', lerGom, 'Escolher o Relatório de Gestão da Obra (.xls)')),
+        ...avisos('gom'),
+      ]),
       S('interessado', 'Interessado', [
         campo('interessado.nome', 'Nome', d.interessado.nome, (v) => mudar((x) => { x.interessado.nome = v; })),
         campo('interessado.endereco', 'Endereço (logradouro e número)', d.interessado.endereco, (v) => mudar((x) => { x.interessado.endereco = v; })),
@@ -522,9 +566,9 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
         ...avisos('finalidade'),
       ]),
       S('rede', 'Rede', [
-        m.MT + m.CONJ > 0 || m.BT + m.CONJ === 0 ? campo('rede.caboMT', 'Cabo da MT', d.rede.caboMT, (v) => mudar((x) => { x.rede.caboMT = v; })) : null,
-        m.BT + m.CONJ > 0 || m.MT + m.CONJ === 0 ? campo('rede.caboBT', 'Cabo da BT', d.rede.caboBT, (v) => mudar((x) => { x.rede.caboBT = v; })) : null,
-        h('div', { class: 'cx' }, h('span', { class: 'rot', id: 'rot-postes' }, 'Postes novos por tipo'), postes,
+        m.MT + m.CONJ > 0 || m.BT + m.CONJ === 0 ? campo('rede.caboMT', 'Cabo da MT', d.rede.caboMT, (v) => mudar((x) => { x.rede.caboMT = v; }), { nota: cabos && d.rede.caboMT !== '' && d.rede.caboMT === cabos.mt ? 'veio do GOM' : undefined }) : null,
+        m.BT + m.CONJ > 0 || m.MT + m.CONJ === 0 ? campo('rede.caboBT', 'Cabo da BT', d.rede.caboBT, (v) => mudar((x) => { x.rede.caboBT = v; }), { nota: cabos && d.rede.caboBT !== '' && d.rede.caboBT === cabos.bt ? 'veio do GOM' : undefined }) : null,
+        h('div', { class: 'cx' }, h('span', { class: 'rot', id: 'rot-postes' }, 'Postes novos por tipo'), postes, veio(postesIguais),
           h('div', {}, h('button', { type: 'button', class: 'link', 'data-foco': 'rede.postes:somar', onclick: () => mudar((x) => { x.rede.postes.push({ altura: 0, daN: 0, quantidade: 0 }); }) }, 'Somar outro tipo de poste'))),
         r.limpeza.length
           ? lista('predominancia', 'Vegetação da limpeza de faixa', d.predominancia ?? '', PREDOMINANCIAS, (v) => mudar((x) => { x.predominancia = (v || null) as Predominancia | null; }), { vazio: 'escolha a predominância' })
@@ -543,7 +587,9 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
             h('label', { for: `retirada.metros.${t}` }, `Metros de ${rot}`),
             entradaNumero(`retirada.metros.${t}`, d.retirada.metros[t] ?? 0, (n) => mudar((x) => { x.retirada.metros[t] = n; }), { decimal: true, zeroVazio: true }))),
           h('div', { class: 'cx' }, h('label', { for: 'retirada.postes' }, 'Postes'),
-            entradaNumero('retirada.postes', d.retirada.postes, (n) => mudar((x) => { x.retirada.postes = n; }), { zeroVazio: true }))),
+            entradaNumero('retirada.postes', d.retirada.postes, (n) => mudar((x) => { x.retirada.postes = n; }), { zeroVazio: true }),
+            veio(!!G && postesRetirarDoGom(G) === d.retirada.postes))),
+          G ? h('p', { class: 'ajuda' }, 'Os metros de rede a retirar não vêm no relatório do GOM: digite.') : null,
         ]),
       ]),
       S('planilha', 'Planilha', [
@@ -642,7 +688,7 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
             onclick: () => baixar(() => { const g = base.baixarGoogleEarth(); salvar(g.nome, g.texto, 'application/vnd.google-earth.kml+xml'); }),
           }, 'Abrir no Google Earth'), ' (só o KML, para ver a rede em cima da imagem de satélite)')),
         linhaBaixar('Memorial em Word', 'Baixar o memorial em Word', `${os} MEMORIAL DESCRITIVO.docx`,
-          'Ainda sem as imagens: elas entram no passo 6a. A tabela de materiais sai em amarelo, para colar do orçamento do GOM.', !pronto,
+          `Ainda sem as imagens: elas entram no passo 6a. ${k.dados.gom ? 'A tabela de materiais já vem do orçamento do GOM.' : 'A tabela de materiais sai em amarelo, para colar do orçamento do GOM.'}`, !pronto,
           () => { const m = kit.baixarMemorial({ semFiguras: true }); salvar(m.nome, m.bytes, TIPO_DOCX); }, [seloAssinatura(false)]),
         linhaBaixar('Figuras para o Google Earth', 'Baixar as figuras para o Google Earth', `${os} FIGURAS.kmz`,
           'Uma pasta por figura, já enquadrada. No Google Earth Pro: dois cliques na pasta, depois Arquivo, Salvar, Salvar imagem.', !pronto,
@@ -733,6 +779,10 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
     ];
   }
 
+  // ---------- 6b planta (o corpo mora em painel-planta.ts) ----------
+
+  const planta = criarPassoPlanta({ kit, redesenhar, salvar, vermelhos, avisoKit: (a) => avisoKit(a), urlDe });
+
   // ---------- 7 montar o kit ----------
 
   function seletorDePapel(nome: string, papel: Papel | null): HTMLElement[] {
@@ -776,6 +826,10 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
       erroMontar = kitMontado ? null : kit.ler().erro;
       redesenhar();
     };
+    const tirar = (nome: string): Filho => h('button', {
+      type: 'button', class: 'link', 'aria-label': `Tirar ${nome} do kit`,
+      onclick: () => { escolhidosAgora.delete(nome); erroMontar = null; kit.tirarSolto(nome); },
+    }, 'tirar');
     const vaiComo = (papel: Papel, nome: string): Filho => {
       const destino = nomeNoKit(papel, os, nome);
       if (papel === 'art' && destino === nome) return h('span', { class: 'vai' }, 'vai como ', h('code', {}, destino), ' (a ART mantém o nome)');
@@ -794,7 +848,8 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
         ? h('div', { class: 'lista' }, ...noAlto.map((s) => h('div', { class: s.papel === null ? 'solto sem-papel' : 'solto' },
           h('span', { class: 'orig' }, s.nome),
           h('span', { class: 'papel' }, ...seletorDePapel(s.nome, s.papel)),
-          s.papel === null ? h('span', { class: 'aviso-papel' }, TP.semPapel) : vaiComo(s.papel, s.nome))))
+          s.papel === null ? h('span', { class: 'aviso-papel' }, TP.semPapel) : vaiComo(s.papel, s.nome),
+          tirar(s.nome))))
         : null,
       reconhecidos.length
         ? secao('reconhecidos', plural(reconhecidos.length, 'arquivo reconhecido', 'arquivos reconhecidos'),
@@ -803,7 +858,8 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
             h('div', { class: 'lista' }, ...reconhecidos.map((s) => h('div', { class: 'solto' },
               h('span', { class: 'orig' }, s.nome),
               h('span', { class: 'papel' }, ...seletorDePapel(s.nome, s.papel)),
-              vaiComo(s.papel!, s.nome)))),
+              vaiComo(s.papel!, s.nome),
+              tirar(s.nome)))),
           ])
         : null,
       k.dados.regional
@@ -898,7 +954,7 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
       return k.candidatosUc.length ? `${plural(k.candidatosUc.length, 'bloco', 'blocos')} de UC no desenho` : 'marque a UC no mapa';
     }
     if (id === '5b') {
-      const est = [...estadoDasSecoes(r, k).values()];
+      const est = [...estadoDasSecoes(r, k)].filter(([id]) => id !== 'gom').map(([, e]) => e);
       const completas = est.filter((e) => e.pil.classe === 'ok').length;
       const v = k.avisosDados.filter((a) => a.nivel === 'vermelho').length;
       return `${completas} de ${est.length} seções completas${v ? ` · ${plural(v, 'vermelho', 'vermelhos')}` : ''}`;
@@ -908,6 +964,7 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
       const n = k.associacoes.filter((a) => a.figura > 0 && !a.erro).length;
       return `${plural(k.figuras.length, 'figura', 'figuras')} · ${plural(n, 'imagem encaixada', 'imagens encaixadas')}`;
     }
+    if (id === '6b') return planta.legenda(k);
     if (id === '7') {
       if (!k.soltos.length) return 'soltar os documentos, conferir e baixar';
       return `${plural(k.soltos.length, 'arquivo solto', 'arquivos soltos')} · ${k.soltos.filter((s) => s.papel === null).length} sem papel`;
@@ -923,6 +980,7 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
     if (id === '5b') return passo5b(r, k, ctx);
     if (id === '6') return passo6(r, k, ctx);
     if (id === '6a') return passo6a(r, k, ctx);
+    if (id === '6b') return planta.corpo(r, k, r.projeto?.os ?? '');
     if (id === '7') return passo7(r, k);
     return [];
   }
@@ -934,6 +992,12 @@ export function criarPainelKit(raiz: HTMLElement, kit: EstadoKit, base: Estado, 
     legenda,
     livre: (id) => id === '8',
     feito: (id) => (id === '8' ? !!conferencia8 : null),
+    aoDesenhar: (abertos) => {
+      const aberta = abertos.includes('6b');
+      if (aberta === plantaAberta) return;
+      plantaAberta = aberta;
+      opcoes.aoPlantaAberta?.(aberta);
+    },
   };
 
   // ---------- topo: salvar e abrir o caso ----------

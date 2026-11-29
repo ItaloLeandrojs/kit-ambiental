@@ -16,6 +16,8 @@ export interface AcoesMapa {
 export type EntradaMapa = Pick<Retrato, 'base' | 'rede'> & Partial<Pick<Retrato, 'apps' | 'arvores' | 'limpeza' | 'modoMapa'>> & {
   /** Parte 2: a UC do cliente (5a), os outros blocos de UC achados no DXF e o modo de clique da UC. */
   uc?: Pt | null; candidatosUc?: Pt[]; marcandoUc?: boolean;
+  /** Passo 6b aberto: o quadro de cada folha da planta (caixa em UTM: x0, y0, x1, y1) com o rótulo. Sem isso, nada é desenhado. */
+  folhas?: { caixa: [number, number, number, number]; rotulo: string }[];
 };
 export interface Mapa {
   elemento: SVGSVGElement;
@@ -93,7 +95,8 @@ export function criarMapa(raiz: HTMLElement, acoes: AcoesMapa, aoMoverMouse: (p:
   const gPostes = el('g', { class: 'postes' });
   const gArvores = el('g', { class: 'arvores' });
   const gUcs = el('g', { class: 'ucs' });
-  svg.append(gEstradas, gAreas, gApps, gVaos, gPostes, gArvores, gUcs);
+  const gFolhas = el('g', { class: 'folhas' });
+  svg.append(gEstradas, gAreas, gApps, gVaos, gPostes, gArvores, gUcs, gFolhas);
   raiz.append(svg);
 
   let vb = { x: 0, y: -1000, w: 2000 }; // viewBox: canto, largura; a altura vem do formato da tela
@@ -106,7 +109,16 @@ export function criarMapa(raiz: HTMLElement, acoes: AcoesMapa, aoMoverMouse: (p:
     const r = svg.getBoundingClientRect();
     return r.width > 0 && r.height > 0 ? r.height / r.width : ASPECTO_PADRAO;
   };
-  const aplicar = () => svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.w * aspecto()}`);
+  const aplicar = () => {
+    svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.w * aspecto()}`);
+    // o rótulo da folha tem sempre 12 px na tela, qualquer que seja o zoom
+    const px = metrosPorPx() * 12;
+    for (const t of gFolhas.querySelectorAll('text')) {
+      const topo = Number(t.getAttribute('data-topo'));
+      t.setAttribute('font-size', px.toFixed(3));
+      t.setAttribute('y', (topo + px * 1.3).toFixed(2));
+    }
+  };
   const metrosPorPx = (): number => {
     const r = svg.getBoundingClientRect();
     return r.width > 0 ? vb.w / r.width : 1;
@@ -191,6 +203,17 @@ export function criarMapa(raiz: HTMLElement, acoes: AcoesMapa, aoMoverMouse: (p:
       gUcs.append(el('path', { class: 'uc-borda', ...attrs }));
       gUcs.append(el('path', { class: 'uc', ...attrs }, [titulo('UC do cliente')]));
     }
+  }
+
+  // o quadro de cada folha da planta: tracejado, com o rótulo no canto de cima
+  function desenharFolhas(folhas: NonNullable<EntradaMapa['folhas']>) {
+    gFolhas.replaceChildren();
+    for (const f of folhas) {
+      const [x0, y0, x1, y1] = f.caixa;
+      gFolhas.append(el('rect', { class: 'folha-quadro', x: x0.toFixed(2), y: (-y1).toFixed(2), width: (x1 - x0).toFixed(2), height: (y1 - y0).toFixed(2) }, [titulo(f.rotulo)]));
+      gFolhas.append(el('text', { class: 'folha-rotulo', x: (x0 + metrosPorPx() * 6).toFixed(2), 'data-topo': (-y1).toFixed(2) }, [f.rotulo]));
+    }
+    aplicar();
   }
 
   function desenharRede(rede: Rede) {
@@ -280,12 +303,12 @@ export function criarMapa(raiz: HTMLElement, acoes: AcoesMapa, aoMoverMouse: (p:
   return {
     elemento: svg,
     ajustar,
-    atualizar({ base, rede, apps, arvores, limpeza, modoMapa, uc, candidatosUc, marcandoUc }) {
+    atualizar({ base, rede, apps, arvores, limpeza, modoMapa, uc, candidatosUc, marcandoUc, folhas }) {
       desenharApps(rede ? (apps ?? []) : []);
       modoAtivo = !!rede && (!!modoMapa || !!marcandoUc);
       svg.classList.toggle('clicando', modoAtivo);
       if (!rede) {
-        gVaos.replaceChildren(); gPostes.replaceChildren(); gAreas.replaceChildren(); gArvores.replaceChildren(); gUcs.replaceChildren();
+        gVaos.replaceChildren(); gPostes.replaceChildren(); gAreas.replaceChildren(); gArvores.replaceChildren(); gUcs.replaceChildren(); gFolhas.replaceChildren();
         caixaAtual = null; chaveAjuste = ''; chaveAreas = '';
         return;
       }
@@ -294,6 +317,7 @@ export function criarMapa(raiz: HTMLElement, acoes: AcoesMapa, aoMoverMouse: (p:
       desenharRede(rede);
       desenharArvores(arvores ?? [], limpeza ?? [], modoMapa ?? null);
       desenharUcs(uc ?? null, candidatosUc ?? []);
+      desenharFolhas(folhas ?? []);
       if (!caixa) return;
       const chave = caixa.map((n) => Math.round(n)).join(',');
       if (base && (base !== ultimaBase || chave !== chaveAreas)) {

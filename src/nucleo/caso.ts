@@ -1,6 +1,6 @@
 import type { Aviso, Pt, Poste, Rede, TipoRede, Vao } from './tipos.ts';
 import { ehAgua, orgaoDaArea, semAcento, type AreaProtegida, type BaseAreas, type Orgao } from './areas.ts';
-import { redeNova } from './rede.ts';
+import { etiquetaDifere, fatorDoVao, metrosDoVao, redeNova } from './rede.ts';
 import { G, type Geo } from './geom.ts';
 import { FAIXA, M2_POSTE_SEM_REDE, MIN_DENTRO, RAIO_PROXIMA } from '../regras/faixas.ts';
 import { MUNICIPIOS_LITORAL } from '../regras/litoral.ts';
@@ -21,12 +21,12 @@ const ORGAO_APP: Orgao = { categoria: 'APP', esfera: 'municipal', licencia: 'Mun
 const RAIO_POSTE = 5; // metros: poste que marca a ponta de um trecho
 const TOL_JUNTA = 0.01; // metros: pontas que se tocam
 
-type Caixa = [number, number, number, number];
+export type Caixa = [number, number, number, number];
 const ehConfirmada = (a: AreaProtegida | AreaConfirmada): a is AreaConfirmada => 'largura' in a;
 const cruza = (a: Caixa, b: Caixa): boolean => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
 const alarga = (c: Caixa, d: number): Caixa => [c[0] - d, c[1] - d, c[2] + d, c[3] + d];
 // com laço: Math.min(...) estoura a pilha em anéis grandes
-function caixaDePts(ps: Pt[]): Caixa {
+export function caixaDePts(ps: Pt[]): Caixa {
   const c: Caixa = [Infinity, Infinity, -Infinity, -Infinity];
   for (const p of ps) {
     if (p[0] < c[0]) c[0] = p[0];
@@ -40,11 +40,12 @@ const comp = (p: Pt[]): number => p.slice(1).reduce((s, q, i) => s + Math.hypot(
 const mesmoPonto = (a: Pt, b: Pt): boolean => Math.hypot(a[0] - b[0], a[1] - b[1]) <= TOL_JUNTA;
 const aneisValidos = (an: Pt[][]): boolean => an.length > 0 && an[0].length >= 4;
 
-interface Pedaco { tipo: TipoRede; pts: Pt[] }
+// metros: o desenho do pedaço vezes o fator do vão (extensão da etiqueta ÷ desenho)
+interface Pedaco { tipo: TipoRede; pts: Pt[]; metros: number }
 
 // junta pedaços do mesmo tipo que se tocam nas pontas (vãos seguidos dentro da mesma entrada)
 function juntar(pedacos: Pedaco[]): Pedaco[] {
-  const lista = pedacos.map((p) => ({ tipo: p.tipo, pts: p.pts.slice() }));
+  const lista = pedacos.map((p) => ({ tipo: p.tipo, pts: p.pts.slice(), metros: p.metros }));
   for (let mudou = true; mudou; ) {
     mudou = false;
     for (let i = 0; i < lista.length && !mudou; i++) {
@@ -59,6 +60,7 @@ function juntar(pedacos: Pedaco[]): Pedaco[] {
         else if (mesmoPonto(a[0], b[0])) novo = [...b.slice(1).reverse(), ...a];
         if (novo) {
           lista[i].pts = novo;
+          lista[i].metros += lista[k].metros;
           lista.splice(k, 1);
           mudou = true;
         }
@@ -178,13 +180,13 @@ export function calcularCaso(rede: Rede, base: BaseAreas, confirmadas: AreaConfi
     if (alvo.geo && cruza(alvo.caixa, caixaRede)) {
       for (const v of novos) {
         if (!cruza(caixaDePts(v.pts), alvo.caixa)) continue; // vão longe da área: nem cruza
-        for (const pts of G.dentro(v.pts, alvo.geo)) pedacos.push({ tipo: v.tipo as TipoRede, pts });
+        for (const pts of G.dentro(v.pts, alvo.geo)) pedacos.push({ tipo: v.tipo as TipoRede, pts, metros: comp(pts) * fatorDoVao(v) });
       }
     }
     // o corte de 0,5 m vale para o trecho já juntado: quem só encosta não é intervenção
     const trechos: Trecho[] = juntar(pedacos)
       .map((p) => ({
-        tipo: p.tipo, metros: comp(p.pts), pts: p.pts,
+        tipo: p.tipo, metros: p.metros, pts: p.pts,
         de: posteDaPonta(rede.postes, p.pts[0]), ate: posteDaPonta(rede.postes, p.pts[p.pts.length - 1]),
       }))
       .filter((t) => t.metros >= MIN_DENTRO);
@@ -229,7 +231,8 @@ export function calcularCaso(rede: Rede, base: BaseAreas, confirmadas: AreaConfi
         comoCorrigir: `Pergunte ao P&M quem licencia e quem é o gestor de "${iv.area.nome}" e escreva isso no memorial; o site não tem regra para essa pasta do KMZ.`,
       });
     }
-    if (iv.orgao?.categoria === 'Assentamento') avisos.push(avisoAssentamento(iv));
+    // sem vão novo marcado não se sabe a tensão: dizer BT seria falso; o SEM_REDE_NOVA já pede para marcar a rede
+    if (!semVao && iv.orgao?.categoria === 'Assentamento') avisos.push(avisoAssentamento(iv));
   }
 
   const proximas: Caso['proximas'] = [];
@@ -314,6 +317,16 @@ export function calcularCaso(rede: Rede, base: BaseAreas, confirmadas: AreaConfi
     avisos.push({
       nivel: 'amarelo', codigo: 'MUNICIPIO_INCERTO', texto: 'O meio da rede não cai dentro de nenhum município do KMZ; confira o município da obra.',
       comoCorrigir: `Abra a rede no Google Earth, veja em que município ela está${municipio ? ` (o mais perto no KMZ é ${municipio})` : ''} e use esse nome no memorial.`,
+    });
+  }
+  // extensão da etiqueta do cabo muito diferente do desenho: o site usa a etiqueta, mas uma das duas pode estar errada
+  const difere = novos.filter(etiquetaDifere);
+  if (difere.length) {
+    const lista = difere.map((v) => `${metrosDoVao(v)} m na etiqueta e ${Math.round(comp(v.pts))} m no desenho`).join('; ');
+    avisos.push({
+      nivel: 'amarelo', codigo: 'VAO_ETIQUETA',
+      texto: `${difere.length === 1 ? 'Um vão novo tem' : `${difere.length} vãos novos têm`} extensão na etiqueta do cabo diferente do desenho (${lista}). O site usou o número da etiqueta.`,
+      comoCorrigir: 'No CAD, confira cada um desses vãos: se a etiqueta estiver errada (ou presa ao vão vizinho), corrija a etiqueta e envie o DXF de novo; se o desenho estiver errado, o número da etiqueta já vale.',
     });
   }
   // litoral: qualquer município a até 100 m da rede nova que esteja na lista (a obra pode ficar na divisa)

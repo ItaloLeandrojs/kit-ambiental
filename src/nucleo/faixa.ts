@@ -2,7 +2,7 @@
 import type { Aviso, Pt, Rede } from './tipos.ts';
 import { G } from './geom.ts';
 import { ERRO_KML, lerCoordenadas, textoDoKml } from './kml.ts';
-import { redeNova } from './rede.ts';
+import { fatorDoVao, redeNova } from './rede.ts';
 import { percorrerXml } from './xml.ts';
 import { LARGURA_FAIXA, MIN_DENTRO } from '../regras/faixas.ts';
 import { TEXTOS } from '../regras/textos.ts';
@@ -173,7 +173,7 @@ export function avisosFaixa(rede: Rede, malhas: Malha[]): Aviso[] {
         const faixa = G.engrossa(G.uniao(locais.map((e) => G.linha(e))), largura);
         if (G.distancia(G.linha(v.pts), faixa) > 0) return;
         dentro = true;
-        metros += G.dentro(v.pts, faixa).reduce((s, p) => s + G.comprimento(G.linha(p)), 0);
+        metros += G.dentro(v.pts, faixa).reduce((s, p) => s + G.comprimento(G.linha(p)), 0) * fatorDoVao(v);
       });
       if (!dentro || metros < MIN_DENTRO) continue;
       const orgao = malha.tipo === 'FERROVIA' ? 'ferrovia' : malha.tipo;

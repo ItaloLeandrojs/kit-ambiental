@@ -280,7 +280,12 @@ export function conferirZip(bytes: Uint8Array, dxf?: Uint8Array): ItemConferenci
   let problemasPar = 0;
   for (const k of kLivres) {
     problemasPar++;
-    if (ehCamadaDoKit(k.norm)) {
+    if (/\bfiguras\b/.test(k.norm)) {
+      // o "<OS> FIGURAS.kmz" que o site gera só serve para montar as figuras no Google Earth (decisão do Italo, 27/11)
+      itens.push(item('amarelo', 'PAR', `Arquivo das figuras do memorial: ${k.base}`,
+        'Este KMZ é o arquivo de trabalho que o site gera para montar as figuras no Google Earth. O órgão não pede, as figuras já vão dentro do memorial, e ele pode estranhar um KML sem shapefile.',
+        'Tire este arquivo do zip.', [k.caminho]));
+    } else if (ehCamadaDoKit(k.norm)) {
       itens.push(item('vermelho', 'PAR', `Camada só no KML, sem shapefile: ${k.base}`,
         'O órgão confere o KML contra o shapefile; camada sem o outro lado ele devolve.', 'Grave o shapefile dessa camada (com o mesmo nome do KML) ou tire o KML que sobrou.', [k.caminho]));
     } else {

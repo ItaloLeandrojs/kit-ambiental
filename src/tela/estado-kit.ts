@@ -18,21 +18,40 @@ import { associarImagens, gravarKmzFiguras, planoDeFiguras, type Associacao, typ
 import { conferirKit, montarKit as montarKitNoNucleo, reconhecer, type ArquivoSolto, type Papel } from '../nucleo/kit.ts';
 import { montarMemorial } from '../nucleo/memorial.ts';
 import { montarPacote } from '../nucleo/pacote.ts';
+import { avisosCamadas } from '../nucleo/planta-camadas.ts';
+import { calcularFolhas, type Folha } from '../nucleo/planta-folhas.ts';
+import { interferencias } from '../nucleo/planta-interferencias.ts';
+import { montarPacotePlanta } from '../nucleo/planta-pacote.ts';
+import { avisosDaPlanta, montarPlanta, type EntradaPlanta, type Planta } from '../nucleo/planta-textos.ts';
+import { aplicarGom, lerOrcamentoGom } from '../nucleo/gom.ts';
+import { lerXls } from '../nucleo/xls.ts';
 import { dadosVazios, metrosDaRede, postesNovos, validarDados, type DadosObra, type Empresa, type Imagem, type Responsavel } from '../nucleo/obra.ts';
-import type { LerPdf } from '../nucleo/pdf-texto.ts';
+import type { LerItensPdf, LerPdf } from '../nucleo/pdf-texto.ts';
 import { lerPlanilha, preencherPlanilha, type Planilha } from '../nucleo/planilha.ts';
 import type { Aviso, Nivel, Pt, Rede } from '../nucleo/tipos.ts';
 import { acharUcs, camadaUc, situarUc, type CandidatoUc, type SituacaoUc } from '../nucleo/uc.ts';
 import { abrirZip } from '../nucleo/zip.ts';
-import { TEXTOS_CASO_SALVO, TEXTOS_ESTADO_KIT as TK } from '../regras/textos-memorial.ts';
+import { TEXTOS_CASO_SALVO, TEXTOS_ESTADO_KIT as TK, TEXTOS_GOM } from '../regras/textos-memorial.ts';
+import { TEXTOS_PAINEL_PLANTA as TPL } from '../regras/textos-planta.ts';
+import type { Preenchimento } from './preenchimento.ts';
+
+/** O repor desistiu porque outro projeto foi pedido no meio (o usuário abriu o dele): nada do guardado entrou. */
+export class ReposicaoDesistida extends Error {
+  constructor() { super('Outro projeto foi aberto enquanto a OS guardada voltava; ela não foi reposta.'); this.name = 'ReposicaoDesistida'; }
+}
 
 export interface RetratoKit {
   dados: DadosObra; empresa: Empresa | null; rt: Responsavel | null;
   avisosDados: Aviso[]; candidatosUc: CandidatoUc[]; uc: SituacaoUc | null; escolhendoUc: boolean;
   planilha: { nome: string; revisao: string } | null; erroPlanilha: string | null;
+  erroGom: string | null;            // só naoEhXls ou naoEhGom; os dados não mudam
   assinar: boolean;                  // rt.assinatura e nenhum vermelho no caso nem em avisosDados (vermelhoQueTrava)
   figuras: Figura[]; associacoes: Associacao[];
+  // 6b: as folhas da planta e os avisos que já dá para ver; null sem caso pronto (APP pendente, árvore sem posição)
+  planta: { folhas: Folha[]; avisos: Aviso[]; interferencias: number } | null; logoEnel: Imagem | null;
   soltos: ArquivoSolto[]; conferencia: ItemConferencia[] | null; ocupado: boolean; erro: string | null;
+  /** Ele abriu no passo 2 o projeto de outra OS: o formulário da `anterior` saiu e a `nova` começou do zero. */
+  comecouDoZero: { anterior: string; nova: string } | null;
 }
 
 export interface EstadoKit {
@@ -40,24 +59,39 @@ export interface EstadoKit {
   mudarDados(f: (d: DadosObra) => void): void;
   guardarEmpresa(e: Empresa): Promise<void>; guardarRt(r: Responsavel): Promise<void>; apagarAssinatura(): Promise<void>;
   carregarPlanilha(bytes: Uint8Array, nome: string): Promise<void>;
+  carregarGom(bytes: Uint8Array, nome: string): void; tirarGom(): void; // Relatório de Gestão da Obra do GOM
   escolherUc(i: number): void; marcarUcNoMapa(): void; clicarNoMapa(p: Pt): boolean; // true se usou o clique
   cancelarUc(): void;                            // sai do modo de clique da UC sem mudar a UC
   baixarPacote(): { nome: string; bytes: Uint8Array }; // o KML e SHP da Parte 1 com a camada da UC
   baixarMemorial(o?: { semFiguras?: boolean }): { nome: string; bytes: Uint8Array };   // `${os} MEMORIAL DESCRITIVO.docx`; semFiguras: o do passo 6, antes do "Conferi" do 6a
   baixarFiguras(): { nome: string; bytes: Uint8Array };
+  /** O pacote da planta (`<OS> PLANTA.zip`); rejeita com a mensagem em português, como os outros baixar. `avisos` são os do pacote. */
+  baixarPlanta(): Promise<{ nome: string; bytes: Uint8Array; avisos: Aviso[] }>;
+  guardarLogoEnel(i: Imagem | null): Promise<void>;
   baixarPlanilha(): { nome: string; bytes: Uint8Array; avisos: Aviso[] };
   soltarImagens(fs: ImagemSolta[]): void;
   escolherImagem(figura: number, arquivo: string): void; // a imagem vai para a figura; a que estava lá troca de lugar com ela
   soltarArquivos(fs: { nome: string; bytes: Uint8Array }[]): void; mudarPapel(nome: string, papel: Papel | null): void;
+  tirarSolto(nome: string): void;                // arquivo solto por engano sai da lista do kit
   montarKit(): Promise<{ nome: string; bytes: Uint8Array } | null>; // null quando a conferência tem vermelho
   conferirZip(bytes: Uint8Array, dxf?: Uint8Array): Promise<ItemConferencia[]>; // passo 8
   salvarCaso(): Promise<{ nome: string; texto: string }>; abrirCaso(texto: string): Promise<void>;
+  /** O formulário inteiro da OS aberta (caso + projeto + imagens + soltos) para guardar no navegador; null sem projeto, sem rede ou sem OS. */
+  fotografia(): Promise<Preenchimento | null>;
+  /**
+   * Abre o projeto guardado e repõe o formulário; rejeita com mensagem em português e deixa a tela como `comecarOutra`.
+   * Se outro projeto for pedido no meio, rejeita com `ReposicaoDesistida` e deixa o outro como está.
+   */
+  repor(p: Preenchimento): Promise<void>;
+  /** Fecha a obra e zera o formulário; empresa, RT, logo e planilha MODELO ficam. */
+  comecarOutra(): void;
   ler(): RetratoKit; aoMudar(f: () => void): () => void;
 }
 
 const CHAVE_EMPRESA = 'empresa';
 const CHAVE_RT = 'rt';
 const CHAVE_PLANILHA = 'planilha';
+const CHAVE_LOGO_ENEL = 'logoEnel';
 
 const EMPRESA_VAZIA: Empresa = { nome: '', cnpj: '', endereco: '', municipio: '', telefone: '', email: '', logo: null };
 const RT_VAZIO: Responsavel = { nome: '', registro: '', rnp: '', email: '', assinatura: null };
@@ -105,6 +139,11 @@ function secaoCoerente(modelo: Record<string, unknown>, x: unknown): boolean {
   });
 }
 
+const itemGomCoerente = (i: unknown): boolean => ehObjeto(i) && (i.apartado === 1 || i.apartado === 3) && ehTexto(i.codigo) && ehTexto(i.descricao)
+  && ehNumero(i.quantidade) && (i.unidade === null || ehTexto(i.unidade));
+const gomCoerente = (g: unknown): boolean => ehObjeto(g) && ehTexto(g.nome) && (g.os === null || ehTexto(g.os))
+  && Array.isArray(g.estruturas) && g.estruturas.every(itemGomCoerente) && Array.isArray(g.materiais) && g.materiais.every(itemGomCoerente);
+
 function casoCoerente(c: CasoSalvo): boolean {
   const d = c.dados as unknown as Record<string, unknown>;
   const v = dadosVazios() as unknown as Record<string, Record<string, unknown>>;
@@ -113,6 +152,7 @@ function casoCoerente(c: CasoSalvo): boolean {
   if (!(d.regional === undefined || d.regional === null || ehTexto(d.regional))) return false;
   if (!(d.predominancia === undefined || d.predominancia === null || ehTexto(d.predominancia))) return false;
   if (!(d.tipoAgua === undefined || (ehObjeto(d.tipoAgua) && Object.values(d.tipoAgua).every(ehTexto)))) return false;
+  if (!(d.gom === undefined || d.gom === null || gomCoerente(d.gom))) return false;
   const rede = d.rede as Record<string, unknown> | undefined;
   if (rede?.postes !== undefined && !(Array.isArray(rede.postes) && rede.postes.every((p) => ehObjeto(p) && ehNumero(p.altura) && ehNumero(p.daN) && ehNumero(p.quantidade)))) return false;
   if (!(c.uc === null || ehPt(c.uc))) return false;
@@ -139,6 +179,7 @@ function dadosDoCaso(x: DadosObra): DadosObra {
     regional: x.regional ?? null,
     predominancia: x.predominancia ?? null,
     tipoAgua: { ...(x.tipoAgua ?? {}) },
+    gom: x.gom ?? null,
   };
 }
 
@@ -160,15 +201,23 @@ const ORDEM: Record<Nivel, number> = { vermelho: 0, amarelo: 1, verde: 2 };
 const ordenar = (itens: ItemConferencia[]): ItemConferencia[] =>
   itens.map((x, i) => ({ x, i })).sort((a, b) => ORDEM[a.x.nivel] - ORDEM[b.x.nivel] || a.i - b.i).map((e) => e.x);
 
-export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: LerPdf }): EstadoKit {
+/** O que a planta precisa para abrir o pacote: o modelo do QGIS (texto) e a malha de estados já lida. */
+export type LerModelo = () => Promise<{ modelo: string; estados: unknown }>;
+
+// a UC como valor: o objeto novo a cada retrato não conta, só o ponto e as áreas em que cai
+const chaveDaUc = (u: SituacaoUc | null): string | null => (u ? JSON.stringify([u.ponto, u.emApp, u.dentro.map((a) => ('id' in a ? [a.id, a.nome] : [a.nome, a.largura]))]) : null);
+
+export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: LerPdf; lerItensPdf: LerItensPdf; lerModelo?: LerModelo }): EstadoKit {
   const armazem = deps.armazem;
   const ouvintes = new Set<() => void>();
 
   let dados: DadosObra = dadosVazios();
   let empresa: Empresa | null = null;
   let rt: Responsavel | null = null;
+  let logoEnel: Imagem | null = null;
   let planilha: { bytes: Uint8Array; nome: string; lida: Planilha } | null = null;
   let erroPlanilha: string | null = null;
+  let erroGom: string | null = null;
   let ucPonto: Pt | null = null;
   let escolhendoUc = false;
   let imagens: ImagemSolta[] = [];
@@ -180,6 +229,7 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
   let avisoCaso: Aviso | null = null; // o amarelo do caso salvo com outro projeto
   let projetoVisto = base.ler().projeto;
   let restaurando = false;
+  let comecouDoZero: RetratoKit['comecouDoZero'] = null;
 
   // a UC proposta só muda quando muda a rede ou o DXF
   let memoUcs: { rede: Rede | null; dxf: DxfGeo | null; ucs: CandidatoUc[] } | null = null;
@@ -216,24 +266,67 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
   // a mesma regra tira a assinatura do memorial e da planilha e trava o "Conferir e montar o kit": as duas não divergem
   const vermelhoQueTrava = (r: Retrato, avisosDados: Aviso[]): boolean => vermelhosDoCaso(r) || temVermelho(avisosDados);
 
+  // a entrada da planta, a mesma para a tela, para a conferência do kit e para o pacote: não podem divergir
+  const entradaPlanta = (r: Retrato, uc: SituacaoUc | null, avisosDados: Aviso[]): EntradaPlanta | null => {
+    if (!r.caso || !r.rede || !r.base || !r.projeto) return null;
+    return {
+      caso: r.caso, rede: r.rede, uc, arvores: r.arvores, limpeza: r.limpeza,
+      os: r.projeto.os, base: r.base, dados, empresa: empresa ?? EMPRESA_VAZIA, rt: rt ?? RT_VAZIO,
+      assinar: !vermelhoQueTrava(r, avisosDados), logoEnel, data: new Date(),
+    };
+  };
+  // as folhas e as interferências só refazem quando muda o que entra nelas (o nome do cliente, por exemplo, não refaz)
+  let memoFolhas: { caso: Retrato['caso']; rede: Retrato['rede']; uc: string | null; arvores: Retrato['arvores']; limpeza: Retrato['limpeza']; folhas: ReturnType<typeof calcularFolhas>; interf: number } | null = null;
+  const retratoPlanta = (r: Retrato, uc: SituacaoUc | null, avisosDados: Aviso[]): RetratoKit['planta'] => {
+    if (r.appsPendentes > 0 || r.arvoresSemPonto > 0) return null;
+    const e = entradaPlanta(r, uc, avisosDados);
+    if (!e) return null;
+    try {
+      const chave = chaveDaUc(uc);
+      let m = memoFolhas;
+      if (!m || m.caso !== r.caso || m.rede !== r.rede || m.uc !== chave || m.arvores !== r.arvores || m.limpeza !== r.limpeza) {
+        m = memoFolhas = { caso: r.caso, rede: r.rede, uc: chave, arvores: r.arvores, limpeza: r.limpeza, folhas: calcularFolhas(e), interf: interferencias(e.caso, e.rede).length };
+      }
+      // o que depende de outros campos (logo, alimentador, município...) não entra no memo
+      const avisos: Aviso[] = [];
+      for (const a of [...m.folhas.avisos, ...avisosDaPlanta(e, false), ...avisosCamadas(e)]) if (!avisos.some((x) => x.codigo === a.codigo)) avisos.push(a);
+      return { folhas: m.folhas.folhas, avisos, interferencias: m.interf };
+    } catch {
+      return null;
+    }
+  };
+  // a planta inteira do caso, para conferir o quadro do PDF contra ele; null sem caso ou se a conta falhar
+  const plantaDoCaso = (r: Retrato, uc: SituacaoUc | null, avisosDados: Aviso[]): Planta | null => {
+    const e = entradaPlanta(r, uc, avisosDados);
+    if (!e) return null;
+    try { return montarPlanta(e); } catch { return null; }
+  };
+
   const montar = (): RetratoKit => {
     const r = base.ler();
     const uc = situacao(r);
     const avisosDados = [
-      ...validarDados(dados, { postesNovos: r.rede ? postesNovos(r.rede) : 0, municipioKmz: r.caso?.municipio ?? null }),
+      ...validarDados(dados, { postesNovos: r.rede ? postesNovos(r.rede) : 0, municipioKmz: r.caso?.municipio ?? null, os: r.projeto?.os ?? null }),
       ...(avisoCaso ? [avisoCaso] : []),
     ];
     let figuras: Figura[] = [];
     if (r.caso && r.rede) figuras = planoDeFiguras({ caso: r.caso, rede: r.rede, uc, arvores: r.arvores, limpeza: r.limpeza });
     return {
       dados, empresa, rt, avisosDados, candidatosUc: candidatos(r), uc, escolhendoUc,
-      planilha: planilha ? { nome: planilha.nome, revisao: planilha.lida.revisao } : null, erroPlanilha,
+      planilha: planilha ? { nome: planilha.nome, revisao: planilha.lida.revisao } : null, erroPlanilha, erroGom,
       assinar: !!rt?.assinatura && !vermelhoQueTrava(r, avisosDados),
       figuras, associacoes: comEscolhas(associarImagens(imagens, figuras), figuras),
-      soltos, conferencia, ocupado, erro,
+      planta: retratoPlanta(r, uc, avisosDados), logoEnel,
+      soltos, conferencia, ocupado, erro, comecouDoZero,
     };
   };
   let atual = montar();
+  const mudarDados = (f: (d: DadosObra) => void): void => {
+    const d = structuredClone(dados);
+    f(d);
+    dados = d;
+    avisar();
+  };
   const avisar = () => {
     atual = montar();
     for (const f of [...ouvintes]) f();
@@ -243,8 +336,15 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
     // outro projeto aberto: a UC, as imagens e o aviso do caso salvo eram da obra de antes
     const p = base.ler().projeto;
     if (p !== projetoVisto) {
+      const anterior = projetoVisto?.os.trim() ?? '';
       projetoVisto = p;
       ucPonto = null; escolhendoUc = false; imagens = []; escolhas = []; avisoCaso = null; conferencia = null;
+      // projeto de outra OS aberto por cima de uma OS: os dados digitados e os arquivos soltos eram da outra obra
+      // (a anterior continua guardada no navegador). Repor e abrir caso trazem os dados deles logo depois.
+      if (!restaurando && p && anterior !== '' && p.os.trim() !== anterior) {
+        dados = dadosVazios(); soltos = []; erroGom = null;
+        comecouDoZero = { anterior, nova: p.os.trim() };
+      } else if (p) comecouDoZero = null;
     }
     if (!restaurando) avisar();
   });
@@ -259,7 +359,9 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
 
   const assinatura = (): Imagem | null => (atual.assinar ? rt?.assinatura ?? null : null);
 
-  function contexto(os: string, comCaso: boolean): ContextoTexto & { lerPdf: LerPdf; temPoda: boolean; ucEmArea: boolean; assunto: string | null } {
+  function contexto(os: string, comCaso: boolean): ContextoTexto & {
+    lerPdf: LerPdf; temPoda: boolean; ucEmArea: boolean; assunto: string | null; lerItensPdf: LerItensPdf; planta: Planta | null;
+  } {
     const r = base.ler();
     const caso = comCaso ? r.caso : null;
     // UC não marcada no 5a: undefined ("o site não sabe onde está"); null quer dizer "sem UC" no ContextoTexto
@@ -273,6 +375,9 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
       ...(caso ? { cepVazio: dados.interessado.cep.trim() === '' } : {}),
       uc,
       lerPdf: deps.lerPdf,
+      lerItensPdf: deps.lerItensPdf,
+      // a planta do caso, pela mesma entrada do pacote; sem caso (ou se a conta falhar) null, e o quadro fica sem conferir (amarelo)
+      planta: caso ? plantaDoCaso(r, atual.uc, atual.avisosDados) : null,
       temPoda: arvores.some((a) => a.intervencao === 'poda'),
       ucEmArea: (uc?.dentro.length ?? 0) > 0,
       // o conferirKit não usa o assunto (vem da A1 do kit); vai só porque a assinatura pede
@@ -295,6 +400,48 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
     };
   }
 
+  // repõe o caso `c` sobre o projeto aberto (erro fica em `erro`; se algo falhar, volta ao que havia)
+  function restaurarCaso(c: CasoSalvo, hash: string) {
+    // o que havia antes, para voltar se algo falhar no meio
+    const antes = { caso: casoDoEstado(hash), dados, ucPonto, escolhendoUc, avisoCaso };
+    const voltar = () => {
+      dados = antes.dados; ucPonto = antes.ucPonto; escolhendoUc = antes.escolhendoUc; avisoCaso = antes.avisoCaso;
+      try { if (antes.caso) base.restaurar(antes.caso); } catch { /* a Parte 1 fica como o restaurar deixou */ }
+    };
+    erroGom = null; // o erro do relatório de antes não vale para o caso que entra
+    restaurando = true;
+    try {
+      // a liberação da etiqueta longe só vale para o arquivo em que foi dada: com outro, a pergunta volta
+      base.restaurar({ ...c, liberado: c.liberado && hash !== '' && hash === c.projetoHash });
+    } catch {
+      erro = TEXTOS_CASO_SALVO.naoBate;
+    }
+    if (erro === null) {
+      try {
+        dados = dadosDoCaso(c.dados);
+        ucPonto = c.uc ? [c.uc[0], c.uc[1]] : null;
+        escolhendoUc = false;
+        avisoCaso = hash === c.projetoHash ? null
+          : { nivel: 'amarelo', codigo: 'CASO_OUTRO_PROJETO', texto: TEXTOS_CASO_SALVO.outroProjeto, comoCorrigir: TEXTOS_CASO_SALVO.outroProjetoComo };
+        atual = montar(); // se o retrato não fecha com o caso novo, volta tudo
+      } catch {
+        erro = TEXTOS_CASO_SALVO.naoEhCaso;
+        voltar();
+      }
+    } else voltar();
+    restaurando = false;
+    avisar();
+  }
+
+  // fecha a obra e zera o formulário; empresa, RT, logo e planilha MODELO ficam
+  function comecarOutra() {
+    base.fecharProjeto();
+    dados = dadosVazios();
+    ucPonto = null; escolhendoUc = false; imagens = []; escolhas = []; soltos = [];
+    conferencia = null; avisoCaso = null; erro = null; erroGom = null; comecouDoZero = null;
+    avisar();
+  }
+
   async function guardar(chave: string, valor: unknown) {
     if (!armazem) return;
     try { await armazem.guardar(chave, valor); } catch { /* segue sem guardar */ }
@@ -305,6 +452,7 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
       if (!armazem) return;
       try { empresa = empresaGuardada(await armazem.ler(CHAVE_EMPRESA)) ?? empresa; } catch { /* sem armazém */ }
       try { rt = rtGuardado(await armazem.ler(CHAVE_RT)) ?? rt; } catch { /* sem armazém */ }
+      try { const g = await armazem.ler(CHAVE_LOGO_ENEL); if (ehImagem(g)) logoEnel = g; } catch { /* sem armazém */ }
       try {
         const g = await armazem.ler(CHAVE_PLANILHA);
         if (ehObjeto(g) && ehTexto(g.nome) && g.bytes instanceof Uint8Array) {
@@ -319,11 +467,26 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
       avisar();
     },
 
-    mudarDados(f) {
-      const d = structuredClone(dados);
-      f(d);
-      dados = d;
-      avisar();
+    mudarDados,
+
+    carregarGom(bytes, nome) {
+      let o;
+      try {
+        o = lerOrcamentoGom(lerXls(bytes), nome);
+      } catch (e) {
+        // só as duas mensagens do GOM vão para a tela; qualquer outra vira "não é o relatório"
+        const m = mensagem(e);
+        erroGom = m === TEXTOS_GOM.naoEhXls ? m : TEXTOS_GOM.naoEhGom;
+        avisar();
+        return;
+      }
+      erroGom = null;
+      mudarDados((d) => aplicarGom(d, o));
+    },
+
+    tirarGom() {
+      erroGom = null;
+      mudarDados((d) => { d.gom = null; });
     },
 
     async guardarEmpresa(e) {
@@ -343,6 +506,12 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
       rt = { ...rt, assinatura: null };
       avisar();
       await guardar(CHAVE_RT, rt);
+    },
+
+    async guardarLogoEnel(i) {
+      logoEnel = i;
+      avisar();
+      await guardar(CHAVE_LOGO_ENEL, i);
     },
 
     async carregarPlanilha(bytes, nome) {
@@ -420,6 +589,20 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
       return gravarKmzFiguras(os, atual.figuras, { caso, rede, uc: atual.uc, arvores: r.arvores, limpeza: r.limpeza });
     },
 
+    async baixarPlanta() {
+      pronto(); // sem caso ou com a conta pela metade: a mesma mensagem dos outros baixar, antes de buscar o modelo
+      if (!deps.lerModelo) throw new Error(TPL.semModelo);
+      let m: Awaited<ReturnType<LerModelo>>;
+      try { m = await deps.lerModelo(); } catch { throw new Error(TPL.semInternet); }
+      // o caso pode ter mudado enquanto o modelo vinha: a entrada sai do que está aberto agora
+      const { r } = pronto();
+      const e = entradaPlanta(r, atual.uc, atual.avisosDados)!;
+      // erro técnico (em inglês) lá de dentro não chega cru à tela
+      let p: ReturnType<typeof montarPacotePlanta>;
+      try { p = montarPacotePlanta(e, m.modelo, m.estados, true); } catch (err) { throw new Error(TPL.falhou.replace('{motivo}', mensagem(err))); }
+      return { nome: p.nome, bytes: p.bytes, avisos: p.planta.avisos };
+    },
+
     baixarPlanilha() {
       const { r, os, caso, rede, areas } = pronto();
       if (!planilha) throw new Error(TK.semPlanilha);
@@ -444,6 +627,13 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
     soltarArquivos(fs) {
       const nomes = new Set(fs.map((f) => f.nome));
       soltos = [...soltos.filter((s) => !nomes.has(s.nome)), ...fs.map((f) => ({ nome: f.nome, bytes: f.bytes, papel: reconhecer(f.nome) }))];
+      conferencia = null;
+      avisar();
+    },
+
+    tirarSolto(nome) {
+      if (!soltos.some((s) => s.nome === nome)) return;
+      soltos = soltos.filter((s) => s.nome !== nome);
       conferencia = null;
       avisar();
     },
@@ -551,35 +741,57 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
       if (c.camadasIncluidas.some((x) => !doDesenho.has(x.camada))) { erro = TEXTOS_CASO_SALVO.naoBate; avisar(); return; }
       let hash = '';
       try { hash = await hashDoProjeto(aberto.bytes); } catch { /* sem hash: sai o amarelo */ }
-      // o que havia antes, para voltar se algo falhar no meio
-      const antes = { caso: casoDoEstado(hash), dados, ucPonto, escolhendoUc, avisoCaso };
-      const voltar = () => {
-        dados = antes.dados; ucPonto = antes.ucPonto; escolhendoUc = antes.escolhendoUc; avisoCaso = antes.avisoCaso;
-        try { if (antes.caso) base.restaurar(antes.caso); } catch { /* a Parte 1 fica como o restaurar deixou */ }
+      restaurarCaso(c, hash);
+    },
+
+    async fotografia() {
+      const r = base.ler();
+      const aberto = base.projetoAberto();
+      if (!r.rede || !r.projeto || !aberto || r.projeto.os.trim() === '') return null;
+      let hash = '';
+      try { hash = await hashDoProjeto(aberto.bytes); } catch { /* sem hash: sai o amarelo ao repor */ }
+      const caso = casoDoEstado(hash);
+      if (!caso) return null;
+      return {
+        versao: 1, os: r.projeto.os, guardadoEm: Date.now(), caso,
+        projeto: { nome: r.projeto.nome, bytes: aberto.bytes },
+        imagens: imagens.map((i) => ({ ...i })),
+        escolhas: escolhas.map(([f, a]) => [f, a] as [number, string]),
+        soltos: soltos.map((s) => ({ ...s })),
       };
-      restaurando = true;
-      try {
-        // a liberação da etiqueta longe só vale para o arquivo em que foi dada: com outro, a pergunta volta
-        base.restaurar({ ...c, liberado: c.liberado && hash !== '' && hash === c.projetoHash });
-      } catch {
-        erro = TEXTOS_CASO_SALVO.naoBate;
+    },
+
+    async repor(p) {
+      // a obra de antes sai primeiro: se a reposição falhar, a tela fica vazia, nunca com a outra OS
+      comecarOutra();
+      // o pedido deste repor; se outro vier depois (o usuário abriu o projeto dele), o dele vale e este desiste
+      const meu = base.pedidoProjeto() + 1;
+      await base.carregarProjeto(p.projeto.bytes, p.projeto.nome, p.os);
+      if (base.pedidoProjeto() !== meu) throw new ReposicaoDesistida();
+      const aberto = base.projetoAberto();
+      if (!aberto || !base.ler().rede || !base.ler().projeto) {
+        const motivo = base.ler().erro;
+        comecarOutra();
+        throw new Error(motivo ? `${TK.reporProjeto} ${motivo}` : TK.reporProjeto);
       }
-      if (erro === null) {
-        try {
-          dados = dadosDoCaso(c.dados);
-          ucPonto = c.uc ? [c.uc[0], c.uc[1]] : null;
-          escolhendoUc = false;
-          avisoCaso = hash === c.projetoHash ? null
-            : { nivel: 'amarelo', codigo: 'CASO_OUTRO_PROJETO', texto: TEXTOS_CASO_SALVO.outroProjeto, comoCorrigir: TEXTOS_CASO_SALVO.outroProjetoComo };
-          atual = montar(); // se o retrato não fecha com o caso novo, volta tudo
-        } catch {
-          erro = TEXTOS_CASO_SALVO.naoEhCaso;
-          voltar();
-        }
-      } else voltar();
-      restaurando = false;
+      let hash = '';
+      try { hash = await hashDoProjeto(aberto.bytes); } catch { /* sem hash: sai o amarelo */ }
+      if (base.pedidoProjeto() !== meu) throw new ReposicaoDesistida();
+      restaurarCaso(p.caso, hash);
+      if (erro !== null) {
+        const motivo = erro;
+        comecarOutra();
+        throw new Error(motivo);
+      }
+      // trocar de projeto zerou imagens e trocas: só agora entram, nessa ordem
+      imagens = p.imagens.map((i) => ({ ...i }));
+      escolhas = p.escolhas.map(([f, a]) => [f, a] as [number, string]);
+      soltos = p.soltos.map((s) => ({ ...s }));
+      conferencia = null;
       avisar();
     },
+
+    comecarOutra,
 
     ler: () => atual,
     aoMudar(f) {

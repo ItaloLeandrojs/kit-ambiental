@@ -62,6 +62,14 @@ describe('proporRedeDxf: vãos e situação', () => {
     expect(proporRedeDxf(g([15, 1])).vaos[0].situacao).toBe('existente');
   });
 
+  it('cabo com letra, número e letras (P2AN010) também é etiqueta', () => {
+    const g = (t: string) => ({ ...vazio(), linhas: [linha('MT', [[0, 0], [10, 0]])], textos: [texto([t], [5, 1])] });
+    expect(proporRedeDxf(g('(1)P2AN01081')).vaos[0].situacao).toBe('novo');
+    expect(proporRedeDxf(g('(3)P3AN00425')).vaos[0].situacao).toBe('retirado');
+    expect(proporRedeDxf(g('P3AN00425')).vaos[0].motivo).toBe('etiqueta sem prefixo');
+    expect(proporRedeDxf(g('(1)PI')).vaos[0].motivo).toBe('sem etiqueta');
+  });
+
   it('texto vai só para o vão mais perto', () => {
     const g = {
       ...vazio(),
@@ -158,6 +166,21 @@ describe('postes', () => {
     const perto = proporRedeDxf(g).postes;
     expect(perto).toHaveLength(1);
     expect(perto[0]).toMatchObject({ novo: true, numero: '12' });
+  });
+
+  // obra real de MT (27/11/2026): a descrição do poste termina na coordenada sem parênteses
+  it('coordenada escrita sem parênteses, numa linha só dela', () => {
+    const g: DxfGeo = {
+      ...vazio(),
+      blocos: [{ camada: 'POSTE', nome: 'P', ponto: [0, 0] }],
+      textos: [texto(['(1)600/12^IMB3', '(1)TR15', '512345,9600123'], [10, 10])],
+    };
+    expect(proporRedeDxf(g).postes[0]).toMatchObject({ novo: true, numero: null, coordEscrita: [512345, 9600123] });
+    g.textos[0].linhas = ['(1)600/12^IMB3', '0512345, 9600123'];
+    expect(proporRedeDxf(g).postes[0].coordEscrita).toEqual([512345, 9600123]);
+    // número solto ou par curto não é coordenada
+    g.textos[0].linhas = ['(1)600/12^IMB3', '2xCONEC50,150'];
+    expect(proporRedeDxf(g).postes[0].coordEscrita).toBeNull();
   });
 
   it('sem símbolo: o poste nasce na ponta mais perto do vão a até 30 m do texto', () => {
@@ -301,5 +324,44 @@ describe('proporRedeKml', () => {
     expect(r.postes.map((p) => [p.ponto, p.novo, p.aConfirmar ?? false])).toEqual([
       [[1, 1], true, true], [[2, 2], true, true], [[4, 4], true, false],
     ]);
+  });
+});
+
+describe('extensão do vão pela etiqueta do cabo (obra real de MT, 27/11/2026)', () => {
+  // (1)P2AN01040 = cabo P2AN010, vão de 40 m; o desenho mede 38,8 m
+  const d = (etiquetas: string[]): DxfGeo => ({
+    ...vazio(),
+    linhas: [linha('LINHAMT', [[0, 0], [38.8, 0]]), linha('LINHABT', [[0, 100], [16.3, 100]])],
+    textos: etiquetas.map((t, i) => texto([t], i === 0 ? [19, 2] : [8, 101])),
+  });
+
+  it('o número depois do código do cabo é a extensão do vão', () => {
+    const cases: [string, string, number][] = [
+      ['(1)P2AN01040', '(1)AM035T22', 40], ['(1)P2AN010100', '(3)2AN00438', 100],
+    ];
+    for (const [mt, bt, m] of cases) {
+      const r = proporRedeDxf(d([mt, bt]));
+      expect(r.vaos[0].vaoEtiqueta).toBe(m);
+      expect(r.vaos[1].vaoEtiqueta).toBe(bt === '(1)AM035T22' ? 22 : 38);
+    }
+  });
+
+  it('sem número depois do cabo, ou sem o prefixo (1)/(2)/(3), não há extensão escrita', () => {
+    const r = proporRedeDxf(d(['(1)P2AN010', 'P3AN00425']));
+    expect(r.vaos[0].vaoEtiqueta).toBeUndefined();
+    expect(r.vaos[1].vaoEtiqueta).toBeUndefined();
+  });
+
+  it('a cota decide a situação, mas a extensão vem da etiqueta do mesmo vão', () => {
+    const g = d(['(2)P2AN01040']);
+    g.cotas = [cota([0, 0], [38.8, 0], '(1)<>')];
+    const v = proporRedeDxf(g).vaos[0];
+    expect(v.situacao).toBe('novo');
+    expect(v.vaoEtiqueta).toBe(40);
+  });
+
+  it('marcarVao mantém a extensão escrita', () => {
+    const r = marcarVao(proporRedeDxf(d(['(2)P2AN01040'])), 'v1', { situacao: 'novo' });
+    expect(r.vaos[0].vaoEtiqueta).toBe(40);
   });
 });

@@ -4,7 +4,11 @@
 import type { Nivel } from './tipos.ts';
 import type { CamadaKit } from './shp.ts';
 import type { Regional } from './obra.ts';
-import type { LerPdf } from './pdf-texto.ts';
+import type { LerItensPdf, LerPdf } from './pdf-texto.ts';
+import type { Planta } from './planta-textos.ts';
+import { conferirPlanta, lerPlanta } from './conferir-planta.ts';
+import { nomeDaImagem } from './planta-dxf.ts';
+import type { Marca } from './planta-marca.ts';
 import { abrirZip, montarZip, type ArquivoZip } from './zip.ts';
 import { arquivosDoPacote } from './pacote.ts';
 import { conferirZip, type ItemConferencia } from './conferir.ts';
@@ -15,9 +19,10 @@ import { lerCelulas } from './xlsx.ts';
 import { semAcento } from './areas.ts';
 import { ERRO_NAO_E_PLANILHA } from '../regras/planilha.ts';
 import { OBRIGATORIOS_KIT, TEXTOS_KIT } from '../regras/textos-memorial.ts';
+import { TEXTOS_KIT_PLANTA as TP } from '../regras/textos-planta.ts';
 
 export type Papel =
-  | 'memorial-pdf' | 'memorial-docx' | 'art' | 'cvt' | 'cad-dwg' | 'cad-pdf' | 'planta-dwg' | 'planta-pdf'
+  | 'memorial-pdf' | 'memorial-docx' | 'art' | 'cvt' | 'cad-dwg' | 'cad-pdf' | 'planta-dwg' | 'planta-pdf' | 'planta-imagem'
   | 'planilha-xlsm' | 'planilha-pdf' | 'poda' | 'regularidade';
 export interface ArquivoSolto { nome: string; bytes: Uint8Array; papel: Papel | null }
 
@@ -44,6 +49,7 @@ const RE = {
   planta: palavra('PLANTA|GEORREF[A-Z]*'),
   cad: palavra('CAD|PROJETO'),
 };
+const IMAGENS = new Set(['png', 'jpg', 'jpeg', 'tif', 'tiff']);
 // nome sem acento, maiúsculo, com "_", "-" e "." como espaço
 const textoDoNome = (base: string): string => semAcento(base).replace(/[_.-]+/g, ' ');
 
@@ -55,6 +61,8 @@ const textoDoNome = (base: string): string => semAcento(base).replace(/[_.-]+/g,
 export function reconhecer(nome: string): Papel | null {
   const { base, ext } = partes(nome);
   const t = textoDoNome(base);
+  // imagem da planta (a que o DWG usa como mapa): só com PLANTA/GEORREF no nome; outra imagem, a tela pergunta
+  if (IMAGENS.has(ext)) return RE.planta.test(t) ? 'planta-imagem' : null;
   if (ext === 'docx') return RE.memorial.test(t) ? 'memorial-docx' : null;
   if (ext === 'xlsm') return 'planilha-xlsm';
   // .dwg só com PLANTA/GEORREF ou CAD/PROJETO no nome; sem isso a tela pergunta (§6.8), nada de chute
@@ -73,7 +81,7 @@ export function reconhecer(nome: string): Papel | null {
 
 const EXT_PADRAO: Record<Papel, string> = {
   'memorial-pdf': 'pdf', 'memorial-docx': 'docx', art: 'pdf', cvt: 'pdf', 'cad-dwg': 'dwg', 'cad-pdf': 'pdf', 'planta-dwg': 'dwg',
-  'planta-pdf': 'pdf', 'planilha-xlsm': 'xlsm', 'planilha-pdf': 'pdf', poda: 'pdf', regularidade: 'pdf',
+  'planta-pdf': 'pdf', 'planta-imagem': 'png', 'planilha-xlsm': 'xlsm', 'planilha-pdf': 'pdf', poda: 'pdf', regularidade: 'pdf',
 };
 
 /**
@@ -96,6 +104,7 @@ export function nomeNoKit(papel: Papel, os: string, original: string): string {
     case 'cad-pdf': return `${os} CAD.${ext}`;
     case 'planta-dwg':
     case 'planta-pdf': return `${os} PLANTA GEORREFERENCIADA.${ext}`;
+    case 'planta-imagem': return nome; // o nome é o que o DWG aponta, na mesma pasta dele
     case 'planilha-xlsm':
     case 'planilha-pdf': return nomeDaPlanilha(os, nome);
     case 'poda': return `${os} AUTORIZAÇÃO PODA.${ext}`;
@@ -167,6 +176,27 @@ function assuntoDaA1(a1: string): string | null {
   return null;
 }
 
+// ---- imagens da planta: o DWG referencia uma por folha, pelo nome; faltou uma, a folha abre sem o mapa ----
+const SEM_EXT = (n: string): string => n.replace(/\.(?:png|jpe?g|tiff?)$/i, '');
+function conferirImagens(arquivos: { a: ArquivoZip; papel: Papel | null }[], marca: Marca | null): ItemConferencia[] {
+  // vale qualquer imagem do zip pelo nome (sem caixa, com .png/.jpg/.jpeg/.tif/.tiff), com ou sem o papel reconhecido
+  const imagens = arquivos.filter((x) => IMAGENS.has(partes(x.a.caminho).ext));
+  if (!marca) {
+    // planta de fora: não dá para saber os nomes; sem imagem nenhuma, só o aviso (nunca vermelho)
+    return imagens.length ? [] : [item('amarelo', 'PLANTA_IMAGEM_SEM_MARCA', TP.semImagemTitulo, TP.semImagemPorque, TP.semImagemComo)];
+  }
+  const nomes = new Set(imagens.map((x) => SEM_EXT(nomeDoCaminho(x.a.caminho)).toLowerCase()));
+  const itens: ItemConferencia[] = [];
+  marca.escalas.forEach((_, i) => {
+    const esperado = nomeDaImagem(marca.os, i + 1);
+    if (!nomes.has(SEM_EXT(esperado).toLowerCase())) {
+      const v = { n: String(i + 1), nome: esperado };
+      itens.push(item('vermelho', 'PLANTA_IMAGEM', troca(TP.faltaTitulo, v), troca(TP.faltaPorque, v), troca(TP.faltaComo, v)));
+    }
+  });
+  return itens;
+}
+
 const mensagem = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 // texto do .docx do memorial, ou o erro (o .docx que não abre, ou que não tem texto, não some sem aviso)
@@ -191,7 +221,10 @@ const lerDocx = (bytes: Uint8Array): { texto: string; erro: null } | { texto: nu
 export async function conferirKit(
   bytes: Uint8Array,
   // `assunto` fica na assinatura do plano, mas não é usado: o assunto conferido é o da A1 do kit
-  ctx: ContextoTexto & { lerPdf: LerPdf; temPoda: boolean; ucEmArea: boolean; assunto: string | null },
+  ctx: ContextoTexto & {
+    lerPdf: LerPdf; temPoda: boolean; ucEmArea: boolean; assunto: string | null;
+    lerItensPdf: LerItensPdf; planta: Planta | null; // planta: a do caso (montarPlanta), ou null sem projeto aberto (passo 8)
+  },
 ): Promise<ItemConferencia[]> {
   let todos: ArquivoZip[];
   try {
@@ -249,6 +282,21 @@ export async function conferirKit(
       itens.push(item('vermelho', 'PLANILHA', naoE ? ERRO_NAO_E_PLANILHA : TEXTOS_KIT.planilhaNaoAbre,
         naoE ? TEXTOS_KIT.porquePlanilha : `${TEXTOS_KIT.porquePlanilha} (${mensagem(e)})`, TEXTOS_KIT.comoPlanilha, [xlsm.caminho]));
     }
+  }
+
+  // ---- planta PDF (números) e imagens por folha; sem a planta PDF, a falta já é vermelha nos obrigatórios ----
+  const plantaPdf = arquivos.find((x) => x.papel === 'planta-pdf')?.a;
+  if (plantaPdf) {
+    let marca: Marca | null = null;
+    try {
+      const lida = lerPlanta(await ctx.lerItensPdf(plantaPdf.bytes));
+      marca = lida.marca;
+      itens.push(...conferirPlanta(lida, { os: ctx.os, planta: ctx.planta }).map((i) => ({ ...i, arquivos: i.arquivos.length ? i.arquivos : [plantaPdf.caminho] })));
+    } catch (e) {
+      // PDF que o pdf.js não abre: aviso próprio com o erro, nunca vermelho falso (marca desconhecida: o aviso das imagens fica amarelo)
+      itens.push(item('amarelo', 'PLANTA_PDF_NAO_ABRE', TP.pdfNaoAbreTitulo, `${TP.pdfNaoAbrePorque} (${mensagem(e)})`, TP.pdfNaoAbreComo, [plantaPdf.caminho]));
+    }
+    itens.push(...conferirImagens(arquivos, marca));
   }
 
   const ordem: Record<Nivel, number> = { vermelho: 0, amarelo: 1, verde: 2 };
