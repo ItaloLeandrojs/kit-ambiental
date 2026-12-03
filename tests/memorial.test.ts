@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { haDoTrecho, montarMemorial, type EntradaMemorial } from '../src/nucleo/memorial.ts';
 import { planoDeFiguras } from '../src/nucleo/figuras.ts';
+import { conferirTexto, type ContextoTexto } from '../src/nucleo/conferir-texto.ts';
 import { textoDoDocumento, type Bloco } from '../src/nucleo/docx.ts';
 import { calcularCaso, type AreaConfirmada } from '../src/nucleo/caso.ts';
 import { dadosVazios, type DadosObra, type Empresa, type Imagem, type Responsavel } from '../src/nucleo/obra.ts';
@@ -363,5 +364,36 @@ describe('planoDeFiguras', () => {
     const t = textoDoDocumento(doc);
     expect(t).not.toContain('[PREENCHER: solte a imagem da Figura 1 no site]');
     expect(t).toContain('[PREENCHER: solte a imagem da Figura 2 no site]');
+  });
+});
+
+describe('frase da troca de cabo', () => {
+  const FRASE = 'A obra prevê também a substituição de 84 metros de condutor no mesmo traçado da rede existente, com a retirada do condutor existente e a instalação do novo nos mesmos postes, sem abertura de novo traçado.';
+  const redeComTroca = (): Rede => ({
+    origem: 'dxf',
+    vaos: [
+      vao('a', 'MT', [pt(0, 20), pt(300, 20)]),
+      { ...vao('t1', 'MT', [pt(0, 60), pt(40, 60)]), situacao: 'troca' },
+      { ...vao('t2', 'MT', [pt(40, 60), pt(84, 60)]), situacao: 'troca' },
+    ],
+    postes: POSTES,
+  });
+
+  it('troca: frase com a soma dos metros, letra por letra', () => {
+    expect(texto(entrada({ rede: redeComTroca() }))).toContain(FRASE);
+  });
+
+  it('sem troca, sem frase', () => {
+    expect(texto(entrada())).not.toContain('substituição de');
+  });
+
+  it('frase da troca não cria vermelho na conferência do texto', () => {
+    const vermelhos = (rede: Rede): string[] => {
+      const e = entrada({ rede });
+      const t = textoDoDocumento(montarMemorial(e)).replace(/\[(?:PREENCHER:[^\]]*|COLAR DO GOM)\]/g, 'preenchido');
+      const ctx: ContextoTexto = { os: e.os, caso: e.caso, rede, nomesDaBase: [], arvores: [], limpeza: [], municipioKmz: 'Eusébio', rt: e.rt, metrosZip: null };
+      return conferirTexto(t, ctx).filter((i) => i.nivel === 'vermelho').map((i) => i.codigo).sort();
+    };
+    expect(vermelhos(redeComTroca())).toEqual(vermelhos(redeMT()));
   });
 });

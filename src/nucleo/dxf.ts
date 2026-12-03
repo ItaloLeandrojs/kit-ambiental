@@ -9,7 +9,7 @@ export interface LinhaDxf { camada: string; cor: number | null; pts: Pt[] }
 export interface BlocoDxf { camada: string; nome: string; ponto: Pt }
 export interface TextoDxf { camada: string; linhas: string[]; ponto: Pt; cor: number | null }
 export interface CotaDxf { camada: string; estilo: string; modelo: string; p1: Pt; p2: Pt; medida: number }
-export interface DxfGeo { versao: string; linhas: LinhaDxf[]; blocos: BlocoDxf[]; textos: TextoDxf[]; cotas: CotaDxf[] }
+export interface DxfGeo { versao: string; linhas: LinhaDxf[]; blocos: BlocoDxf[]; textos: TextoDxf[]; cotas: CotaDxf[]; camadas?: Record<string, number> }
 
 const ERRO_DWG = 'Este arquivo é DWG. No CAD, salve como DXF e abra de novo.';
 const ERRO_NAO_DXF = 'Este arquivo não é um DXF';
@@ -70,12 +70,14 @@ export function lerDxfGeometria(bytes: Uint8Array): DxfGeo {
   const textos: TextoDxf[] = [];
   const cotasCruas: Omit<CotaDxf, 'modelo'>[] = [];
   const estilos = new Map<string, string>();
+  const camadas: Record<string, number> = {} // tabela LAYER: nome → cor ACI (sempre positiva)
 
   let secao = '';
   let ent: Entidade | null = null;
   let poli: Entidade | null = null // POLYLINE aberta, esperando VERTEX e SEQEND
   let vertice: Entidade | null = null
   let dimstyle: { nome: string; post: string } | null = null;
+  let camadaTab: { nome: string; cor: number } | null = null // registro LAYER aberto (sem código 62 = 7)
 
   const fecharPoli = () => {
     if (poli && !poli.papel && poli.pts.length >= 2) {
@@ -87,6 +89,8 @@ export function lerDxfGeometria(bytes: Uint8Array): DxfGeo {
   const fechar = () => {
     if (dimstyle?.nome) estilos.set(dimstyle.nome, dimstyle.post);
     dimstyle = null;
+    if (camadaTab?.nome) camadas[camadaTab.nome] = camadaTab.cor;
+    camadaTab = null;
     if (vertice && poli) poli.pts.push([vertice.x, vertice.y]);
     vertice = null;
     const e = ent;
@@ -131,6 +135,7 @@ export function lerDxfGeometria(bytes: Uint8Array): DxfGeo {
         continue;
       }
       if (secao === 'TABLES' && tipo === 'DIMSTYLE') dimstyle = { nome: '', post: '' };
+      else if (secao === 'TABLES' && tipo === 'LAYER') camadaTab = { nome: '', cor: 7 };
       else if (secao === 'ENTITIES') {
         if (tipo === 'VERTEX' && poli) vertice = nova('VERTEX');
         else if (tipo === 'SEQEND') fecharPoli();
@@ -148,6 +153,11 @@ export function lerDxfGeometria(bytes: Uint8Array): DxfGeo {
     if (dimstyle) {
       if (codigo === '2') dimstyle.nome = valor.trim();
       else if (codigo === '3') dimstyle.post = valor.trim();
+      continue;
+    }
+    if (camadaTab) {
+      if (codigo === '2') camadaTab.nome = valor.trim();
+      else if (codigo === '62') camadaTab.cor = corDe(String(Math.abs(Number(valor)))) ?? 7; // negativo = camada apagada, a cor vale igual
       continue;
     }
     if (vertice) {
@@ -215,5 +225,5 @@ export function lerDxfGeometria(bytes: Uint8Array): DxfGeo {
   fecharPoli();
 
   const cotas = cotasCruas.map((c) => ({ ...c, modelo: estilos.get(c.estilo) ?? '' }));
-  return { versao, linhas, blocos, textos, cotas };
+  return { versao, linhas, blocos, textos, cotas, camadas };
 }

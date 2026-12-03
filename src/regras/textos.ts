@@ -25,6 +25,8 @@ export const TEXTOS = {
   faixaSemFerrovia: 'Faixa de ferrovia não conferida: carregue a malha de ferrovia',
   // Nota Informativa 9491 do INCRA (texto aprovado pelo Italo em 25/11/2026); o site nunca diz sozinho que não precisa de processo
   assentamentoBt: 'Faça a consulta pública de beneficiários e guarde o print. Confira se o assentamento é a única intervenção (sem APP, poda, supressão ou faixa de domínio). Anexe o print e o documento no GOM.net e confirme com o validador antes de decidir sobre o kit.',
+  camadaForaDoPadrao: 'Rede lida em camada fora do padrão: {lista}. Ela entrou porque vai de poste a poste.', // aprovado pelo Italo, 02/12/2026
+  comoCamadaForaDoPadrao: 'Confira no mapa. Trecho que não for rede: clique até ficar fora da conta.', // aprovado pelo Italo, 02/12/2026
   assentamentoMt: 'Siga com o processo e confirme com o validador.',
 } as const;
 
@@ -37,6 +39,7 @@ export const PORQUE_AVISO: Record<string, string> = {
   CALCULO_FALHOU: 'Sem a conta, o site não sabe que áreas a rede nova cruza: o kit sairia sem elas.',
   AREA_NAO_CONFERIDA: 'Sem conferir, o site não sabe se a rede nova cruza a área: o processo dela pode faltar no kit.',
   AREA_CONSERTADA: 'O desenho desta área no KMZ tem defeito e o site o consertou, mas o conserto mudou um pouco a área: se a rede nova passa no pedaço que mudou, os metros e os hectares podem sair errados ou a área pode faltar no kit.',
+  CAMADA_FORA_DO_PADRAO: 'Camada com nome fora do padrão pode ter desenho que não é rede; o que não for rede nova soma metros que não existem.', // aprovado pelo Italo, 02/12/2026
   VAO_ETIQUETA: 'A extensão de cada vão vai para o memorial, a planilha e a planta; etiqueta e desenho diferentes indicam que um dos dois está errado.',
   VAO_SEM_TIPO: 'Sem o tipo (MT, BT ou conjugada) o site não sabe a faixa do vão: a rede some da conta e o kit sai sem ela.',
   APP_POSSIVEL: 'Obra dentro da APP pode exigir processo. APP só se confirma em campo.',

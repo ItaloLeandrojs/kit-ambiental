@@ -40,10 +40,38 @@ const tipoDaCamada = (camada: string): TipoRede | null => {
   return m ? (m[2] as TipoRede) : null;
 };
 
+// camada fora do padrão: MT ou BT no nome como palavra ou no fim (CABOMT, CABO_MT_EXISTENTE); as duas ou nenhuma = null
+// o espaço vira separador ("CABO MT EXISTENTE" = MT), decisão do Italo, 02/12
+const tipoNoNome = (camada: string): TipoRede | null => {
+  const n = sem(camada.replace(/\s+/g, '_'));
+  const tem = (t: string) => new RegExp(`(^|[^A-Z])${t}([^A-Z]|$)|${t}$`).test(n);
+  const mt = tem('MT'), bt = tem('BT');
+  return mt === bt ? null : mt ? 'MT' : 'BT';
+};
+
 const prefixo = (s: string): Situacao | null => {
   const m = RE_PREFIXO.exec(s);
   return m ? (SITUACAO[m[1] ?? m[2]] ?? 'existente') : null;
 };
+
+/** Classe do cabo pela etiqueta: sem o prefixo (n) ou /n/, começa com P (primária) = MT; o resto (AM, CM, nu) = BT. */
+export function classeDoCabo(etiqueta: string): 'MT' | 'BT' {
+  return /^P/.test(etiqueta.replace(RE_PREFIXO, '').trim()) ? 'MT' : 'BT';
+}
+
+// classe que o vão aceita: MT e CONJ são MT, BT é BT; sem tipo aceita as duas (null)
+const classeDoVao = (t: TipoRede | null): 'MT' | 'BT' | null => (t === 'BT' ? 'BT' : t === null ? null : 'MT');
+
+// cor da linha; "PorCamada" (null) usa a cor da camada na tabela LAYER (o nome vem aparado nos dois lados, como no leitor)
+function corEfetiva(l: { camada: string; cor: number | null }, d: DxfGeo): number | null {
+  if (l.cor !== null) return l.cor;
+  const cs = d.camadas;
+  if (!cs) return null;
+  if (cs[l.camada] !== undefined) return cs[l.camada];
+  // o CAD não diferencia maiúscula de minúscula no nome da camada
+  const k = Object.keys(cs).find((n) => n.toUpperCase() === l.camada.toUpperCase());
+  return k === undefined ? null : cs[k];
+}
 
 interface Lado { id: string; camada: string; cor: number | null; pts: [Pt, Pt] }
 
@@ -68,6 +96,57 @@ function noSegmento(p: Pt, [a, b]: [Pt, Pt]): { dist: number; dentro: boolean } 
 
 const distP = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
+// Grades espaciais (desempenho nos kits grandes, revisão da Tarefa 4): só dizem quem PODE estar perto; a conta exata é
+// a mesma de antes. Os índices voltam em ordem crescente, para o desempate (o primeiro do arquivo) não mudar.
+// pontos: devolve os índices nas 9 células em volta (vale para raio até o tamanho da célula)
+class GradePontos {
+  private m = new Map<number, Map<number, number[]>>();
+  private c: number;
+  constructor(c: number) { this.c = c; }
+  add(p: Pt, i: number) {
+    const cx = Math.floor(p[0] / this.c), cy = Math.floor(p[1] / this.c);
+    let col = this.m.get(cx);
+    if (!col) this.m.set(cx, (col = new Map()));
+    const l = col.get(cy);
+    if (l) l.push(i); else col.set(cy, [i]);
+  }
+  perto(p: Pt): number[] {
+    const cx = Math.floor(p[0] / this.c), cy = Math.floor(p[1] / this.c);
+    const r: number[] = [];
+    for (let x = cx - 1; x <= cx + 1; x++) {
+      const col = this.m.get(x);
+      if (!col) continue;
+      for (let y = cy - 1; y <= cy + 1; y++) { const l = col.get(y); if (l) for (const i of l) r.push(i); }
+    }
+    r.sort((a, b) => a - b);
+    // o mesmo índice pode vir duas vezes (as duas pontas de um lado)
+    return r.filter((x, k) => k === 0 || x !== r[k - 1]);
+  }
+}
+// segmentos: cada um entra em todas as células da sua caixa alargada pela folga; muito grande vai para a lista `grandes`
+class GradeSegmentos {
+  private m = new Map<string, number[]>();
+  private grandes: number[] = [];
+  private c: number;
+  constructor(c: number, segs: [Pt, Pt][], folga: number) {
+    this.c = c;
+    segs.forEach(([a, b], i) => {
+      const x0 = Math.floor((Math.min(a[0], b[0]) - folga) / c), x1 = Math.floor((Math.max(a[0], b[0]) + folga) / c);
+      const y0 = Math.floor((Math.min(a[1], b[1]) - folga) / c), y1 = Math.floor((Math.max(a[1], b[1]) + folga) / c);
+      if (!Number.isFinite(x0 + x1 + y0 + y1) || (x1 - x0 + 1) * (y1 - y0 + 1) > 10000) { this.grandes.push(i); return; }
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+        const k = `${x},${y}`;
+        const l = this.m.get(k);
+        if (l) l.push(i); else this.m.set(k, [i]);
+      }
+    });
+  }
+  em(p: Pt): number[] {
+    const l = this.m.get(`${Math.floor(p[0] / this.c)},${Math.floor(p[1] / this.c)}`) ?? [];
+    return this.grandes.length ? [...new Set([...l, ...this.grandes])].sort((a, b) => a - b) : l;
+  }
+}
+
 function prefixoDaCota(c: CotaDxf): Situacao | null {
   const m = prefixo(c.modelo);
   if (m) return m;
@@ -82,14 +161,22 @@ function marcaCota(r: Map<string, { situacao: Situacao; motivo: string }>, id: s
 
 interface Marca { situacao: Situacao; motivo: string }
 
-function etiquetar(d: DxfGeo, ls: Lado[]): { r: Map<string, Marca>; vao: Map<string, number> } {
+type Recebida = { dist: number; t: TextoDxf };
+
+type Etiquetas = { r: Map<string, Marca>; recebidos: Map<string, Recebida[]> };
+
+// cotas casadas (por id) e as etiquetas de cabo que cada vão recebeu.
+// `fora`: lados de camada fora do padrão (ordem de destino da etiqueta, abaixo)
+function etiquetar(d: DxfGeo, ls: Lado[], tipoDe: (l: Lado) => TipoRede | null, fora: Set<string> = new Set()): Etiquetas {
   const r = new Map<string, Marca>();
-  const vao = new Map<string, number>();
   // cota: primeiro pelas pontas (vão mais perto, até TOL_PONTA_COTA); vence a etiqueta de texto
+  const pontas = new GradePontos(8);
+  ls.forEach((l, i) => { pontas.add(l.pts[0], i); pontas.add(l.pts[1], i); });
   const semPontas: CotaDxf[] = [];
   for (const c of d.cotas) {
     let alvo: { l: Lado; dist: number } | null = null;
-    for (const l of ls) {
+    for (const i of pontas.perto(c.p1)) {
+      const l = ls[i];
       const direto = Math.max(distP(c.p1, l.pts[0]), distP(c.p2, l.pts[1]));
       const trocado = Math.max(distP(c.p1, l.pts[1]), distP(c.p2, l.pts[0]));
       const dist = Math.min(direto, trocado);
@@ -100,59 +187,217 @@ function etiquetar(d: DxfGeo, ls: Lado[]): { r: Map<string, Marca>; vao: Map<str
     marcaCota(r, alvo.l.id, c);
   }
   // sem pontas casando: o vão livre de meio mais perto do meio da cota, com o mesmo comprimento
+  const meioDe = (a: Pt, b: Pt): Pt => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const meios = new GradePontos(TOL_MEIO_COTA);
+  ls.forEach((l, i) => meios.add(meioDe(l.pts[0], l.pts[1]), i));
   for (const c of semPontas) {
-    const meio: Pt = [(c.p1[0] + c.p2[0]) / 2, (c.p1[1] + c.p2[1]) / 2];
+    const meio = meioDe(c.p1, c.p2);
     let alvo: { l: Lado; dist: number } | null = null;
-    for (const l of ls) {
+    for (const i of meios.perto(meio)) {
+      const l = ls[i];
       if (r.has(l.id)) continue;
-      const m: Pt = [(l.pts[0][0] + l.pts[1][0]) / 2, (l.pts[0][1] + l.pts[1][1]) / 2];
-      const dist = distP(meio, m);
+      const dist = distP(meio, meioDe(l.pts[0], l.pts[1]));
       if (dist <= TOL_MEIO_COTA && Math.abs(c.medida - distP(l.pts[0], l.pts[1])) <= TOL_MEDIDA_COTA && (!alvo || dist < alvo.dist)) alvo = { l, dist };
     }
     if (alvo) marcaCota(r, alvo.l.id, c);
   }
-  // texto de cabo: vai para o vão mais perto (até 8 m, projeção dentro do segmento); cada vão guarda o texto mais perto
-  const melhor = new Map<string, { dist: number; t: TextoDxf }>();
+  // texto de cabo (até 8 m, projeção dentro do segmento). Destino, nesta ordem (02/12/2026, Tarefas 3 e 4):
+  //   1. o vão padrão mais perto da classe dele (cabo de MT não marca vão de BT);
+  //   2. o lado fora do padrão mais perto com a classe declarada no nome da camada igual à dele;
+  //   3. o vão padrão mais perto (cabo de BT desenhado na LINHAMT, visto em CADs reais);
+  //   4. o lado fora do padrão mais perto (sem tipo no nome não conta como "da classe").
+  // Cada vão junta todos os textos que receber.
+  const recebidos = new Map<string, Recebida[]>();
+  const grade = new GradeSegmentos(50, ls.map((l) => l.pts), 8);
+  const soltas: TextoDxf[] = []; // (1) e (3) que não caíram em vão nenhum, para o par longe
   for (const t of d.textos) {
     const primeira = t.linhas[0] ?? '';
     if (!RE_ETIQUETA_CABO.test(primeira)) continue;
-    let alvo: { l: Lado; dist: number } | null = null;
-    for (const l of ls) {
+    const classe = classeDoCabo(primeira);
+    const melhor: ({ l: Lado; dist: number } | null)[] = [null, null, null, null];
+    const tenta = (k: number, l: Lado, dist: number) => { if (!melhor[k] || dist < melhor[k]!.dist) melhor[k] = { l, dist }; };
+    for (const i of grade.em(t.ponto)) {
+      const l = ls[i];
       const { dist, dentro } = noSegmento(t.ponto, l.pts);
-      if (dentro && dist <= 8 && (!alvo || dist < alvo.dist)) alvo = { l, dist };
+      if (!dentro || dist > 8) continue;
+      const c = classeDoVao(tipoDe(l));
+      if (fora.has(l.id)) {
+        if (c === classe) tenta(1, l, dist);
+        tenta(3, l, dist);
+      } else {
+        if (c === null || c === classe) tenta(0, l, dist);
+        tenta(2, l, dist);
+      }
     }
-    if (!alvo) continue;
-    const atual = melhor.get(alvo.l.id);
-    if (!atual || alvo.dist < atual.dist) melhor.set(alvo.l.id, { dist: alvo.dist, t });
+    const escolhido = melhor[0] ?? melhor[1] ?? melhor[2] ?? melhor[3];
+    if (!escolhido) {
+      if (prefixo(primeira) === 'novo' || prefixo(primeira) === 'retirado') soltas.push(t);
+      continue;
+    }
+    const lista = recebidos.get(escolhido.l.id) ?? [];
+    lista.push({ dist: escolhido.dist, t });
+    recebidos.set(escolhido.l.id, lista);
   }
-  for (const [id, { t }] of melhor) {
-    const m = vaoDaEtiqueta(t.linhas[0]);
-    if (m !== undefined) vao.set(id, m);
-    if (r.has(id)) continue;
-    const s = prefixo(t.linhas[0]);
-    r.set(id, s ? { situacao: s, motivo: `etiqueta ${t.linhas[0]}` } : { situacao: 'existente', motivo: 'etiqueta sem prefixo' });
-  }
-  return { r, vao };
+  const usadas = parLonge(ls, tipoDe, fora, soltas, r, recebidos);
+  parMisto(ls, tipoDe, fora, soltas.filter((t) => !usadas.has(t)), r, recebidos);
+  return { r, recebidos };
 }
 
-// `todos`: os lados da rede (para ver se um vão azul encosta em outro); `postes`: pontos dos símbolos de poste
-function paraVaos(d: DxfGeo, ls: Lado[], tipoDe: (l: Lado) => TipoRede | null, todos: { id: string; pts: Pt[] }[], postes: Pt[]): Vao[] {
-  const { r: et, vao } = etiquetar(d, ls);
+// Par (1)/(3) longe da linha (decisão do Italo, 02/12/2026, ponto B do RELATORIO-LEITURA-REDE): uma (1) e uma (3) que
+// não caíram em vão nenhum (mais de 8 m) e casam nos metros vão juntas para o vão padrão sem cota e sem etiqueta mais
+// perto, até TOL_ETIQUETA_PAR, com projeção dentro e a classe da (1). Só o par: etiqueta solta sozinha continua de fora.
+const TOL_ETIQUETA_PAR = 12; // m
+const casamMetros = (m1: number, m3: number) => Math.abs(m3 - m1) <= Math.max(2, 0.03 * m1);
+
+function parLonge(ls: Lado[], tipoDe: (l: Lado) => TipoRede | null, fora: Set<string>, soltas: TextoDxf[],
+  r: Map<string, Marca>, recebidos: Map<string, Recebida[]>): Set<TextoDxf> {
+  const usadas = new Set<TextoDxf>();
+  const uns = soltas.filter((t) => prefixo(t.linhas[0]) === 'novo' && vaoDaEtiqueta(t.linhas[0]) !== undefined);
+  const tres = soltas.filter((t) => prefixo(t.linhas[0]) === 'retirado' && vaoDaEtiqueta(t.linhas[0]) !== undefined);
+  if (!uns.length || !tres.length) return usadas;
+  const grade = new GradeSegmentos(50, ls.map((l) => l.pts), TOL_ETIQUETA_PAR);
+  const livre = (l: Lado) => !fora.has(l.id) && !r.has(l.id) && !recebidos.has(l.id);
+  for (const um of uns) {
+    const m1 = vaoDaEtiqueta(um.linhas[0])!;
+    const classe = classeDoCabo(um.linhas[0]);
+    let melhor: { l: Lado; d1: number; tres: TextoDxf; d3: number } | null = null;
+    for (const i of grade.em(um.ponto)) {
+      const l = ls[i];
+      const c = classeDoVao(tipoDe(l));
+      if (!livre(l) || (c !== null && c !== classe)) continue;
+      const a = noSegmento(um.ponto, l.pts);
+      if (!a.dentro || a.dist > TOL_ETIQUETA_PAR) continue;
+      for (const t of tres) {
+        if (usadas.has(t) || !casamMetros(m1, vaoDaEtiqueta(t.linhas[0])!)) continue;
+        const b = noSegmento(t.ponto, l.pts);
+        if (!b.dentro || b.dist > TOL_ETIQUETA_PAR) continue;
+        if (!melhor || Math.max(a.dist, b.dist) < Math.max(melhor.d1, melhor.d3)) melhor = { l, d1: a.dist, tres: t, d3: b.dist };
+      }
+    }
+    if (!melhor) continue;
+    usadas.add(um);
+    usadas.add(melhor.tres);
+    recebidos.set(melhor.l.id, [{ dist: melhor.d1, t: um }, { dist: melhor.d3, t: melhor.tres }]);
+  }
+  return usadas;
+}
+
+// Par misto (decisão do Italo, 02/12/2026, ponto 1 da revisão): uma etiqueta caiu no vão (até 8 m) e a parceira ficou
+// solta entre 8 m e TOL_ETIQUETA_PAR. A solta entra no vão quando os metros casam e o vão ainda não tem a parceira: uma
+// (3) solta vai para o vão com uma (1) que casa e sem (3) que case; uma (1) solta, da classe do vão, vai para o vão com
+// uma (3) que casa e sem (1). Vão de camada fora do padrão ou com cota fica de fora, como no par longe. A (3) pode ser
+// de outra classe (ponto 2 da revisão: v351 da 0009).
+function parMisto(ls: Lado[], tipoDe: (l: Lado) => TipoRede | null, fora: Set<string>, soltas: TextoDxf[],
+  r: Map<string, Marca>, recebidos: Map<string, Recebida[]>) {
+  const comMetros = soltas.filter((t) => vaoDaEtiqueta(t.linhas[0]) !== undefined);
+  if (!comMetros.length) return;
+  const grade = new GradeSegmentos(50, ls.map((l) => l.pts), TOL_ETIQUETA_PAR);
+  const metrosDo = (lista: Recebida[], p: Situacao) =>
+    lista.filter((x) => prefixo(x.t.linhas[0]) === p).map((x) => vaoDaEtiqueta(x.t.linhas[0])).filter((m): m is number => m !== undefined);
+  for (const t of comMetros) {
+    const p = prefixo(t.linhas[0]);
+    const m = vaoDaEtiqueta(t.linhas[0])!;
+    const classe = classeDoCabo(t.linhas[0]);
+    let melhor: { l: Lado; dist: number } | null = null;
+    for (const i of grade.em(t.ponto)) {
+      const l = ls[i];
+      const lista = recebidos.get(l.id);
+      if (!lista || fora.has(l.id) || r.has(l.id)) continue;
+      const uns = metrosDo(lista, 'novo'), tres = metrosDo(lista, 'retirado');
+      if (p === 'retirado') {
+        if (!uns.some((m1) => casamMetros(m1, m)) || tres.some((m3) => uns.some((m1) => casamMetros(m1, m3)))) continue;
+      } else {
+        const c = classeDoVao(tipoDe(l));
+        if ((c !== null && c !== classe) || lista.some((x) => prefixo(x.t.linhas[0]) === 'novo')) continue;
+        if (!tres.some((m3) => casamMetros(m, m3))) continue;
+      }
+      const a = noSegmento(t.ponto, l.pts);
+      if (!a.dentro || a.dist > TOL_ETIQUETA_PAR) continue;
+      if (!melhor || a.dist < melhor.dist) melhor = { l, dist: a.dist };
+    }
+    if (melhor) recebidos.get(melhor.l.id)!.push({ dist: melhor.dist, t });
+  }
+}
+
+// situação e metros pelas etiquetas que o vão recebeu (lista não vazia)
+function lerEtiquetas(recebidas: Recebida[]): { marca: Marca; vao?: number; retirado?: number } {
+  const lista = [...recebidas].sort((a, b) => a.dist - b.dist);
+  const doPrefixo = (p: Situacao) => lista.filter((x) => prefixo(x.t.linhas[0]) === p).map((x) => x.t.linhas[0]);
+  const um = doPrefixo('novo')[0];
+  let usadas = lista;
+  if (um !== undefined) {
+    // (1) e (3) no mesmo vão só viram troca quando os metros casam: diferença até max(2 m, 3% da (1)) (decisão do
+    // Italo, 02/12/2026). Vale a (1) mais perto e a (3) mais perto entre as que casam.
+    const m1 = vaoDaEtiqueta(um);
+    const tres = m1 === undefined ? undefined : doPrefixo('retirado').find((t) => {
+      const m3 = vaoDaEtiqueta(t);
+      return m3 !== undefined && casamMetros(m1, m3);
+    });
+    if (m1 !== undefined && tres !== undefined) {
+      // troca: o cabo existente sai (3) e o novo entra (1) no mesmo traçado; a metragem do vão é a da (1)
+      return { marca: { situacao: 'troca', motivo: `troca: ${tres} → ${um}` }, vao: m1, retirado: vaoDaEtiqueta(tres) }; // aprovado pelo Italo, 02/12/2026
+    }
+    // nenhuma (3) casa com a (1): as (3) são de outro vão e ficam de fora
+    usadas = lista.filter((x) => prefixo(x.t.linhas[0]) !== 'retirado');
+  }
+  // só (1), só (2), só (3) ou sem prefixo: vale a mais perto, como antes
+  const t = usadas[0].t;
+  const s = prefixo(t.linhas[0]);
+  return {
+    marca: s ? { situacao: s, motivo: `etiqueta ${t.linhas[0]}` } : { situacao: 'existente', motivo: 'etiqueta sem prefixo' },
+    vao: vaoDaEtiqueta(t.linhas[0]),
+  };
+}
+
+// `todos`: os lados da rede (para ver se um vão azul encosta em outro); `postes`: pontos dos símbolos de poste;
+// `fora`: ids dos lados de camada fora do padrão que vão de poste a poste (recebem a marca e, sem tipo, o tipo pelo cabo)
+function paraVaos(d: DxfGeo, ls: Lado[], tipoDe: (l: Lado) => TipoRede | null, todos: { id: string; pts: Pt[] }[], postes: Pt[],
+  fora: Set<string> = new Set(), prontas?: Etiquetas): Vao[] {
+  const { r: cotas, recebidos } = prontas ?? etiquetar(d, ls, tipoDe, fora);
   const solto = (l: Lado) =>
     l.pts.every((e) =>
       !todos.some((o) => o.id !== l.id && o.pts.some((q) => distP(e, q) <= TOL_TOCA_VAO)) &&
       !postes.some((q) => distP(e, q) <= TOL_TOCA_POSTE));
-  return ls.map((l) => {
-    const e = et.get(l.id);
+  // um vão com o tipo e as etiquetas dados; a cota vence as etiquetas, que vencem a cor
+  const vao = (l: Lado, id: string, tipo: TipoRede | null, recebidas: Recebida[]): Vao => {
+    const lidas = recebidas.length ? lerEtiquetas(recebidas) : null;
+    const e = cotas.get(l.id) ?? lidas?.marca;
+    // sem cota nem etiqueta, vale a cor da linha, ou a da camada quando a linha é "PorCamada" (decisão do Italo, 01/12)
+    const cor = corEfetiva(l, d);
+    const daCamada = l.cor === null && cor !== null;
     let situacao: Situacao, motivo: string;
     if (e) ({ situacao, motivo } = e);
-    else if (l.cor === 5 && solto(l)) { situacao = 'existente'; motivo = 'azul solto, sem etiqueta (parece legenda)'; }
-    else if (l.cor === 5) { situacao = 'novo'; motivo = 'azul, sem etiqueta'; }
+    // motivos "pela cor da camada" e "magenta": aprovados pelo Italo, 02/12/2026
+    else if (cor === 6) { situacao = 'retirado'; motivo = daCamada ? 'magenta pela cor da camada' : 'magenta, sem etiqueta'; }
+    else if (cor === 5 && solto(l)) {
+      situacao = 'existente';
+      motivo = daCamada ? 'azul solto pela cor da camada, sem etiqueta (parece legenda)' : 'azul solto, sem etiqueta (parece legenda)';
+    } else if (cor === 5) { situacao = 'novo'; motivo = daCamada ? 'azul pela cor da camada, sem etiqueta' : 'azul, sem etiqueta'; }
     else { situacao = 'existente'; motivo = 'sem etiqueta'; }
-    const v: Vao = { id: l.id, pts: [l.pts[0], l.pts[1]], camada: l.camada, tipo: tipoDe(l), situacao, motivo };
-    const m = vao.get(l.id);
-    if (m !== undefined) v.vaoEtiqueta = m;
+    if (fora.has(l.id)) motivo = `camada fora do padrão (${l.camada}), poste a poste; ${motivo}`; // aprovado pelo Italo, 02/12/2026
+    const v: Vao = { id, pts: [l.pts[0], l.pts[1]], camada: l.camada, tipo, situacao, motivo };
+    // a cota decide a situação: uma etiqueta (1) não dá os metros a um vão que a cota não diz novo; é de outro cabo
+    // (decisão do Italo, 02/12, ponto A). As outras continuam dando os metros (obra real de MT, 27/11).
+    const cota = cotas.get(l.id);
+    const deOutroCabo = cota !== undefined && cota.situacao !== 'novo' && (lidas?.marca.situacao === 'novo' || lidas?.marca.situacao === 'troca');
+    if (lidas?.vao !== undefined && !deOutroCabo) v.vaoEtiqueta = lidas.vao;
+    if (situacao === 'troca' && lidas?.retirado !== undefined) {
+      v.vaoRetirado = lidas.retirado;
+      v.trocaLida = { tipo, retirado: lidas.retirado };
+    }
+    if (fora.has(l.id)) v.foraDoPadrao = true;
     return v;
+  };
+  return ls.flatMap((l) => {
+    const recebidas = recebidos.get(l.id) ?? [];
+    const tipo = tipoDe(l);
+    if (!fora.has(l.id) || tipo !== null) return [vao(l, l.id, tipo, recebidas)];
+    // fora do padrão sem MT/BT no nome: o tipo sai da classe do cabo das etiquetas; as duas classes = dois vãos na
+    // mesma geometria, o MT com o id do lado e o BT com <id>b, cada um só com as etiquetas da sua classe
+    const daClasse = (c: 'MT' | 'BT') => recebidas.filter((x) => classeDoCabo(x.t.linhas[0]) === c);
+    const mt = daClasse('MT'), bt = daClasse('BT');
+    if (mt.length && bt.length) return [vao(l, l.id, 'MT', mt), vao(l, `${l.id}b`, 'BT', bt)];
+    return [vao(l, l.id, mt.length ? 'MT' : bt.length ? 'BT' : null, recebidas)];
   });
 }
 
@@ -225,23 +470,95 @@ function postesDoDxf(d: DxfGeo, ls: Lado[]): Poste[] {
   return postes;
 }
 
-export function proporRedeDxf(d: DxfGeo): Rede {
-  const ls = lados(d).filter((l) => tipoDaCamada(l.camada) !== null);
-  const postes = postesDoDxf(d, ls);
-  const simbolos = d.blocos.filter((b) => sem(b.camada).includes('POSTE')).map((b) => b.ponto);
-  return { origem: 'dxf', vaos: juntarConjugadas(paraVaos(d, ls, (l) => tipoDaCamada(l.camada), ls, simbolos)), postes };
+// Rede em camada fora do padrão (decisão do Italo, 01/12/2026, medida nos DXFs reais em 02/12): um lado vira vão
+// quando tem 5 m ou mais, as duas pontas ficam a até 5 m de dois símbolos de poste diferentes (só os blocos, não os postes
+// que nascem do texto) e ele não repete um vão já aceito (as duas pontas a até 3 m das pontas dele, em qualquer ordem).
+// Entram primeiro as camadas padrão, depois as de fora, pela ordem do arquivo. Ajustes da Tarefa 4 (02/12): só entra com
+// sinal de rede: MT ou BT no nome da camada, etiqueta de cabo recebida, ou cor efetiva 5 (azul) ou 6 (magenta).
+const MIN_LADO_FORA = 5; // m
+const TOL_PONTA_POSTE = 5; // m: ponta do lado até o poste
+const TOL_REPETE = 3; // m: pontas do lado até as pontas de um vão já aceito
+
+function repete(a: [Pt, Pt], b: [Pt, Pt]): boolean {
+  return (distP(a[0], b[0]) <= TOL_REPETE && distP(a[1], b[1]) <= TOL_REPETE) ||
+    (distP(a[0], b[1]) <= TOL_REPETE && distP(a[1], b[0]) <= TOL_REPETE);
 }
 
-// camadas com linhas que não são de rede: o projetista pode incluí-las
+// as duas pontas a até 5 m de dois símbolos diferentes
+function posteAPoste([a, b]: [Pt, Pt], postes: Pt[], grade: GradePontos): boolean {
+  const pb = grade.perto(b).filter((j) => distP(b, postes[j]) <= TOL_PONTA_POSTE);
+  if (pb.length === 0) return false;
+  return grade.perto(a).some((i) => distP(a, postes[i]) <= TOL_PONTA_POSTE && pb.some((j) => j !== i));
+}
+
+const simbolosDePoste = (d: DxfGeo): Pt[] => d.blocos.filter((b) => sem(b.camada).includes('POSTE')).map((b) => b.ponto);
+const tipoDoLado = (l: Lado) => tipoDaCamada(l.camada) ?? tipoNoNome(l.camada);
+
+// lados já aceitos, para ver se outro lado os repete (pelas pontas)
+class Aceitos {
+  private pts: [Pt, Pt][] = [];
+  private grade = new GradePontos(TOL_REPETE);
+  add(p: [Pt, Pt]) { const i = this.pts.push(p) - 1; this.grade.add(p[0], i); this.grade.add(p[1], i); }
+  repete(p: [Pt, Pt]): boolean { return this.grade.perto(p[0]).some((i) => repete(p, this.pts[i])); }
+}
+
+// Os lados da rede: os padrão e os de fora do padrão aceitos (`fora`), com as etiquetas já distribuídas entre eles.
+// Duas passadas (revisão da Tarefa 4): (a) candidatos = poste a poste, sem repetir lado padrão; (b) etiquetas e sinal
+// de rede; (c) entre os que têm sinal, pela ordem do arquivo, cai o que repete um aceito antes.
+function lerLados(d: DxfGeo): { todos: Lado[]; ls: Lado[]; fora: Set<string>; etiquetas: Etiquetas; aceitos: Aceitos } {
+  const todos = lados(d);
+  const padrao = todos.filter((l) => tipoDaCamada(l.camada) !== null);
+  const simbolos = simbolosDePoste(d);
+  const gradePostes = new GradePontos(TOL_PONTA_POSTE);
+  simbolos.forEach((p, i) => gradePostes.add(p, i));
+  const aceitos = new Aceitos();
+  for (const l of padrao) aceitos.add(l.pts);
+  // (a)
+  const candidatos = new Set<string>();
+  for (const l of todos) {
+    if (tipoDaCamada(l.camada) !== null || distP(l.pts[0], l.pts[1]) < MIN_LADO_FORA) continue;
+    if (sem(l.camada).includes('CERCA')) continue; // cerca nunca é rede (decisão do Italo, 02/12, ponto C)
+    if (posteAPoste(l.pts, simbolos, gradePostes) && !aceitos.repete(l.pts)) candidatos.add(l.id);
+  }
+  // (b) sinal de rede; a etiqueta conta depois da ordem de destino (vão padrão primeiro)
+  const ls1 = todos.filter((l) => tipoDaCamada(l.camada) !== null || candidatos.has(l.id));
+  const et1 = etiquetar(d, ls1, tipoDoLado, candidatos);
+  const fora = new Set<string>();
+  // (c)
+  for (const l of ls1) {
+    if (!candidatos.has(l.id)) continue;
+    const cor = corEfetiva(l, d);
+    if (tipoNoNome(l.camada) === null && !et1.recebidos.has(l.id) && cor !== 5 && cor !== 6) continue;
+    if (aceitos.repete(l.pts)) continue;
+    aceitos.add(l.pts);
+    fora.add(l.id);
+  }
+  const ls = ls1.filter((l) => tipoDaCamada(l.camada) !== null || fora.has(l.id));
+  // as etiquetas e cotas só mudam se caiu candidato que tinha alguma; senão vale a conta de (b)
+  const caiuMarcado = [...candidatos].some((id) => !fora.has(id) && (et1.recebidos.has(id) || et1.r.has(id)));
+  const etiquetas = caiuMarcado ? etiquetar(d, ls, tipoDoLado, fora) : et1;
+  return { todos, ls, fora, etiquetas, aceitos };
+}
+
+export function proporRedeDxf(d: DxfGeo): Rede {
+  const { ls, fora, etiquetas } = lerLados(d);
+  const postes = postesDoDxf(d, ls.filter((l) => !fora.has(l.id)));
+  return { origem: 'dxf', vaos: juntarConjugadas(paraVaos(d, ls, tipoDoLado, ls, simbolosDePoste(d), fora, etiquetas)), postes };
+}
+
+// camadas fora do padrão que ainda têm lado de 5 m ou mais fora da rede proposta (e que não repete um vão dela):
+// o projetista pode incluí-las. A tela guarda o resultado por DXF (a conta é pesada nos kits grandes).
 export function camadasCandidatas(d: DxfGeo): string[] {
-  return [...new Set(d.linhas.filter((l) => l.pts.length > 1 && tipoDaCamada(l.camada) === null).map((l) => l.camada))].sort();
+  const { todos, fora, aceitos } = lerLados(d);
+  const sobra = todos.filter((l) =>
+    tipoDaCamada(l.camada) === null && !fora.has(l.id) && distP(l.pts[0], l.pts[1]) >= MIN_LADO_FORA && !aceitos.repete(l.pts));
+  return [...new Set(sobra.map((l) => l.camada))].sort();
 }
 
 export function incluirCamada(r: Rede, d: DxfGeo, camada: string, tipo: TipoRede): Rede {
   const ls = lados(d).filter((l) => l.camada === camada);
   const ids = new Set(r.vaos.map((v) => v.id));
-  const simbolos = d.blocos.filter((b) => sem(b.camada).includes('POSTE')).map((b) => b.ponto);
-  const novos = paraVaos(d, ls, () => tipo, [...r.vaos, ...ls], simbolos).filter((v) => !ids.has(v.id));
+  const novos = paraVaos(d, ls, () => tipo, [...r.vaos, ...ls], simbolosDePoste(d)).filter((v) => !ids.has(v.id));
   return { ...r, vaos: juntarConjugadas([...r.vaos, ...novos]) };
 }
 
@@ -253,6 +570,10 @@ export function marcarVao(r: Rede, id: string, mudanca: { tipo?: TipoRede | null
       const n: Vao = { ...v, pts: v.pts.map((p) => [...p] as Pt), motivo: 'definido pelo projetista' };
       if (mudanca.tipo !== undefined) n.tipo = mudanca.tipo;
       if (mudanca.situacao !== undefined) n.situacao = mudanca.situacao;
+      // a metragem do (3) só vale na troca: saindo dela não pode ficar um número velho; voltando a ela (vão lido
+      // como troca, decisão do Italo, 02/12, ponto 3 da revisão) vale a metragem lida do DXF
+      if (n.situacao !== 'troca') delete n.vaoRetirado;
+      else if (n.vaoRetirado === undefined && n.trocaLida) n.vaoRetirado = n.trocaLida.retirado;
       return n;
     }),
     postes: r.postes,

@@ -350,6 +350,22 @@ describe('estado da Parte 2: caso salvo', () => {
     expect(base2.adicionarFotos([{ nome: 'outra.jpg', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]) }])).not.toContain(id);
   });
 
+  it('caso salvo com marca troca é aceito e volta igual (os ids não mudam)', async () => {
+    const base = await comProjeto(DXF_OBRA);
+    const kit = criarEstadoKit(base, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    const vao = base.ler().rede!.vaos[0].id;
+    base.marcarVao(vao, { tipo: 'BT', situacao: 'troca' });
+    const salvo = await kit.salvarCaso();
+    expect(JSON.parse(salvo.texto).marcas[vao]).toEqual({ tipo: 'BT', situacao: 'troca' });
+    const base2 = await comProjeto(DXF_OBRA);
+    const kit2 = criarEstadoKit(base2, { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
+    await kit2.abrirCaso(salvo.texto);
+    expect(kit2.ler().erro).toBeNull();
+    const v = base2.ler().rede!.vaos.find((x) => x.id === vao)!;
+    expect(v.situacao).toBe('troca');
+    expect(v.tipo).toBe('BT');
+  });
+
   it('abrirCaso com hash diferente do projeto aberto mostra o amarelo', async () => {
     const kit = criarEstadoKit(await comProjeto(DXF_OBRA), { lerPdf: lerPdfNoNode, lerItensPdf: lerItensNoNode });
     const salvo = await kit.salvarCaso();

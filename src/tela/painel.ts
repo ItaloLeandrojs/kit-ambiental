@@ -40,7 +40,7 @@ const PASSOS = [
   { n: 6, titulo: 'Baixar' },
   { n: 7, titulo: 'Conferir um zip' },
 ] as const;
-const AVISOS_DA_REDE = new Set(['POSTE_A_CONFIRMAR', 'SEM_REDE_NOVA', 'VAO_SEM_TIPO', 'VAO_ETIQUETA']); // aparecem no passo 3 e de novo no 5
+const AVISOS_DA_REDE = new Set(['POSTE_A_CONFIRMAR', 'SEM_REDE_NOVA', 'VAO_SEM_TIPO', 'VAO_ETIQUETA', 'CAMADA_FORA_DO_PADRAO']); // aparecem no passo 3 e de novo no 5
 // avisos das árvores que vão ao memorial: aparecem também no passo 5 e no resumo
 const AVISOS_ARVORE_NO_CASO = new Set(['ARVORE_CARNAUBA', 'ARVORE_SEM_ESPECIE']);
 const ERRO_M2_TELA = 'Os m² do poste precisam ser um número, zero ou maior.';
@@ -446,7 +446,8 @@ export function criarPainel(raiz: HTMLElement, estado: Estado, opcoes: OpcoesPai
       const tipoTexto = v.tipo === null ? '?' : TIPO_TEXTO[v.tipo];
       const situacao = SITUACAO_TEXTO[v.situacao];
       // o nome acessível do botão começa pelo texto que a pessoa vê nele
-      const visivel = !novo ? 'Fora' : v.tipo === null ? 'Sem tipo' : tipoTexto;
+      // a troca diz "Troca", igual ao tracejado do mapa (decisão do Italo, 02/12)
+      const visivel = v.situacao === 'troca' ? 'Troca' : !novo ? 'Fora' : v.tipo === null ? 'Sem tipo' : tipoTexto;
       return h('tr', { class: `vao-linha${novo && v.tipo !== null ? '' : ' fora-da-conta'}${novo && v.tipo === null ? ' sem-tipo' : ''}` },
         h('td', {}, nome),
         h('td', {}, h('button', {

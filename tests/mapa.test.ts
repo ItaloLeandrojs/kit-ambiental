@@ -72,6 +72,9 @@ describe('mapa', () => {
     expect(classeDoVao(vao('a', [], 'CONJ'))).toBe('vao conj');
     expect(classeDoVao(vao('a', [], 'MT', 'existente'))).toBe('vao fora');
     expect(classeDoVao(vao('a', [], null))).toBe('vao sem-tipo');
+    expect(classeDoVao(vao('a', [], 'BT', 'troca'))).toBe('vao troca bt');
+    expect(classeDoVao(vao('a', [], 'CONJ', 'troca'))).toBe('vao troca conj');
+    expect(classeDoVao(vao('a', [], null, 'troca'))).toBe('vao fora');
     const m = criarMapa(raiz, { marcarVao: () => {} });
     m.atualizar({ base: BASE, rede: { ...REDE, vaos: [vao('v1', [[500000, 9500000], [500100, 9500000]], null)] } });
     expect(m.elemento.querySelectorAll('polyline.vao.sem-tipo')).toHaveLength(1);

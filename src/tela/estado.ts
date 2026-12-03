@@ -149,6 +149,9 @@ export function proximaMarca(v: Vao): { tipo: TipoRede | null; situacao: Situaca
   if (v.situacao === 'novo' && v.tipo === 'MT') return { tipo: 'BT', situacao: 'novo' };
   if (v.situacao === 'novo' && v.tipo === 'BT') return { tipo: 'CONJ', situacao: 'novo' };
   if (v.situacao === 'novo' && v.tipo === 'CONJ') return { tipo: v.tipo, situacao: 'existente' };
+  // vão que o DXF leu como troca: depois de "fora" volta para a troca, com o tipo lido (decisão do Italo, 02/12,
+  // ponto 3 da revisão). Nos outros vãos a troca não entra no ciclo: não há metros da (3) para usar.
+  if (v.trocaLida && v.situacao !== 'troca' && v.situacao !== 'novo') return { tipo: v.trocaLida.tipo, situacao: 'troca' };
   return { tipo: 'MT', situacao: 'novo' };
 }
 
@@ -214,9 +217,16 @@ export function criarEstado(deps: Dependencias = {}): Estado {
   };
   let memoFaixa: { chave: Chave; avisos: Aviso[] } | null = null;
   let memoApps: { chave: Chave; apps: AppProposta[] } | null = null;
+  // as camadas candidatas dependem só do DXF: uma conta por DXF (revisão da Tarefa 4)
+  let memoCamadas: { dxf: DxfGeo; camadas: string[] } | null = null;
+  const camadas = (): string[] => {
+    if (!dxf) return [];
+    if (!memoCamadas || memoCamadas.dxf !== dxf) memoCamadas = { dxf, camadas: camadasCandidatas(dxf) };
+    return memoCamadas.camadas;
+  };
   const montar = (): Retrato => ({
     base, rede, bloqueio, caso, ocupado, erro, erroPasso, trabalho, kmzNome, projeto, liberado,
-    camadas: dxf ? camadasCandidatas(dxf) : [],
+    camadas: camadas(),
     apps, appsPendentes: apps.filter((a) => a.resposta === 'pendente').length, m2Postes,
     arvores, infoFotos, limpeza, modoMapa, erroArvores, malhas, avisosFaixa: faixa, erroMalha,
     avisosArvores: avisosArvores(arvores), avisosEmArea: emArea(), arvoresSemPonto: arvores.filter((a) => a.ponto === null).length,

@@ -77,10 +77,13 @@ const cruza = (a: Caixa, b: Caixa, folga = 0): boolean => a[0] <= b[2] + folga &
 
 export const SITUACAO_TEXTO: Record<Vao['situacao'], string> = {
   novo: 'Nova (1)', existente: 'Existente', realocado: 'Realocada (2)', retirado: 'Retirada (3)',
+  troca: 'Troca (3)→(1)', // aprovado pelo Italo, 02/12/2026
 };
 export const TIPO_TEXTO: Record<string, string> = { MT: 'MT', BT: 'BT', CONJ: 'Conjugada' };
 
 export function classeDoVao(v: Vao): string {
+  // troca: tracejado na cor do tipo, fora da conta; sem tipo não há cor, fica como fora
+  if (v.situacao === 'troca') return v.tipo === null ? 'vao fora' : `vao troca ${v.tipo.toLowerCase()}`;
   if (v.situacao !== 'novo') return 'vao fora';
   if (v.tipo === null) return 'vao sem-tipo';
   return `vao ${v.tipo.toLowerCase()}`;

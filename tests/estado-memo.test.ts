@@ -5,7 +5,11 @@ import type { Pt } from '../src/nucleo/tipos.ts';
 import { criarEstado } from '../src/tela/estado.ts';
 import { jpegSemExif } from './jpeg-gps.ts';
 
-const contas = vi.hoisted(() => ({ emArea: 0, faixa: 0, apps: 0 }));
+const contas = vi.hoisted(() => ({ emArea: 0, faixa: 0, apps: 0, camadas: 0 }));
+vi.mock('../src/nucleo/rede.ts', async (original) => {
+  const m = await original<typeof import('../src/nucleo/rede.ts')>();
+  return { ...m, camadasCandidatas: (...a: Parameters<typeof m.camadasCandidatas>) => { contas.camadas++; return m.camadasCandidatas(...a); } };
+});
 vi.mock('../src/nucleo/arvores.ts', async (original) => {
   const m = await original<typeof import('../src/nucleo/arvores.ts')>();
   return { ...m, avisosEmArea: (...a: Parameters<typeof m.avisosEmArea>) => { contas.emArea++; return m.avisosEmArea(...a); } };
@@ -54,7 +58,7 @@ async function comArvore() {
   return { e, id };
 }
 
-beforeEach(() => { contas.emArea = 0; contas.faixa = 0; contas.apps = 0; });
+beforeEach(() => { contas.emArea = 0; contas.faixa = 0; contas.apps = 0; contas.camadas = 0; });
 
 describe('estado: contas guardadas pela entrada', () => {
   it('digitar a espécie e trocar o tipo do vão não refazem a árvore em área', async () => {
@@ -96,5 +100,15 @@ describe('estado: contas guardadas pela entrada', () => {
     e.marcarVao(v, { situacao: 'existente' });
     expect(contas.faixa).toBe(faixa + 1);
     expect(contas.apps).toBe(apps + 1);
+  });
+
+  it('as camadas candidatas são contadas uma vez por DXF, não a cada mudança na tela', async () => {
+    const { e, id } = await comArvore();
+    expect(contas.camadas).toBe(1);
+    e.mudarArvore(id, { especie: 'Ipê' });
+    e.marcarVao(e.ler().rede!.vaos[0].id, { tipo: 'BT' });
+    e.liberarEtiqueta(false);
+    e.ler();
+    expect(contas.camadas).toBe(1);
   });
 });

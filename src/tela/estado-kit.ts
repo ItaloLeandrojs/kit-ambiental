@@ -110,7 +110,8 @@ const ehNumero = (x: unknown): x is number => typeof x === 'number' && Number.is
 const ehPt = (x: unknown): x is Pt => Array.isArray(x) && x.length === 2 && ehNumero(x[0]) && ehNumero(x[1]);
 const ehImagem = (x: unknown): x is Imagem => ehObjeto(x) && x.bytes instanceof Uint8Array && (x.tipo === 'png' || x.tipo === 'jpeg') && ehNumero(x.largura) && ehNumero(x.altura);
 const TIPOS_REDE = ['MT', 'BT', 'CONJ'];
-const SITUACOES = ['novo', 'existente', 'realocado', 'retirado'];
+// os mesmos ids de sempre: marcas salvas antes da troca continuam valendo; 'troca' é a única a mais
+const SITUACOES = ['novo', 'existente', 'realocado', 'retirado', 'troca'];
 
 function empresaGuardada(x: unknown): Empresa | null {
   if (!ehObjeto(x)) return null;

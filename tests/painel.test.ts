@@ -94,6 +94,24 @@ describe('painel', () => {
     expect(fora.getAttribute('aria-label')!.startsWith('Fora')).toBe(true);
   });
 
+  it('vão de troca: o botão diz Troca, igual ao tracejado do mapa (02/12/2026)', async () => {
+    await comKmz();
+    await estado.carregarProjeto(DXF, 'obra.dxf', '0000000001');
+    estado.marcarVao('v1', { situacao: 'troca' });
+    const botao = passo(3).querySelector<HTMLButtonElement>('button.ciclo[data-vao="v1"]')!;
+    expect(botao.textContent).toBe('Troca');
+    expect(botao.getAttribute('aria-label')!.startsWith('Troca')).toBe(true);
+  });
+
+  it('vão de troca no passo 3: mostra Troca (3)→(1) e fica fora da conta', async () => {
+    await comKmz();
+    await estado.carregarProjeto(DXF, 'obra.dxf', '0000000001');
+    estado.marcarVao('v1', { situacao: 'troca' });
+    const linha = passo(3).querySelector('button.ciclo[data-vao="v1"]')!.closest('tr')!;
+    expect(linha.textContent).toContain('Troca (3)→(1)');
+    expect(linha.classList.contains('fora-da-conta')).toBe(true);
+  });
+
   it('a barra de status mostra e tira o aviso de base de estradas', () => {
     const barra = document.createElement('footer');
     const b = criarStatus(barra, estado);

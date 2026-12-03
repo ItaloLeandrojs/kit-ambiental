@@ -9,7 +9,7 @@ import type { Bloco, Documento, Texto } from './docx.ts';
 import { finalidadePadrao, inicioFimDaRede, metrosDaRede, postesNovos, type DadosObra, type Empresa, type Imagem, type Responsavel } from './obra.ts';
 import { qtdTexto, type ItemGom } from './gom.ts';
 import { semAcento } from './areas.ts';
-import { redeNova } from './rede.ts';
+import { metrosDoVao, redeNova } from './rede.ts';
 import { G } from './geom.ts';
 import { coordTexto, haTexto, metrosTexto } from './formato.ts';
 import { ehApp, numeroDoPoste, planoDeFiguras, type Figura } from './figuras.ts';
@@ -193,6 +193,10 @@ export function montarMemorial(e: EntradaMemorial): Documento {
         : troca(T.inicioFimSemNumero, { tipoIni: ini.novo ? 'novo' : 'existente', coordIni: coordTexto(ini.ponto), tipoFim: fim.novo ? 'novo' : 'existente', coordFim: coordTexto(fim.ponto) })));
     } else b.push(par(T.inicioFimVazio));
   }
+
+  // troca de cabo no mesmo traçado: soma só dos vãos com situacao 'troca', metros da etiqueta (1)
+  const metrosTroca = e.rede.vaos.filter((v) => v.situacao === 'troca').reduce((s, v) => s + metrosDoVao(v), 0);
+  if (metrosTroca > 0) b.push(par(troca(T.trocaCabo, { m: metrosTexto(metrosTroca) })));
 
   // vegetação, limpeza, APP e vias: o que tem e o que não tem, sempre escrito
   const podas = e.arvores.filter((a) => a.intervencao === 'poda');

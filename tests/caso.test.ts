@@ -30,6 +30,29 @@ const poste = (id: string, ponto: Pt, numero: string | null = null, novo = true)
 const rede = (vaos: Vao[], postes: Poste[] = []): Rede => ({ origem: 'dxf', vaos, postes });
 
 describe('calcularCaso', () => {
+  it('camada fora do padrão: um aviso amarelo por obra com as camadas e os metros; sem esses vãos, nada', () => {
+    const fora = (id: string, camada: string, pts: Pt[]): Vao => ({ ...vao(id, 'MT', pts), camada, foraDoPadrao: true });
+    const r = rede([fora('a', 'CABOMT', [pt(0, 50), pt(40, 50)]), fora('b', 'POSTE', [pt(40, 50), pt(80, 50)]), vao('c', 'BT', [pt(80, 50), pt(120, 50)])]);
+    const avisos = calcularCaso(r, base([]), []).avisos.filter((a) => a.codigo === 'CAMADA_FORA_DO_PADRAO');
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].nivel).toBe('amarelo');
+    expect(avisos[0].texto).toContain('CABOMT (40 m), POSTE (40 m)');
+    expect(avisos[0].comoCorrigir).toBe(TEXTOS.comoCamadaForaDoPadrao);
+    const sem = calcularCaso(rede([vao('c', 'BT', [pt(80, 50), pt(120, 50)])]), base([]), []).avisos;
+    expect(sem.map((a) => a.codigo)).not.toContain('CAMADA_FORA_DO_PADRAO');
+  });
+
+  it('camada fora do padrão: conta só o que continua na conta; tirou tudo, o aviso some (02/12/2026)', () => {
+    const fora = (id: string, camada: string, pts: Pt[], s: Situacao = 'novo'): Vao => ({ ...vao(id, 'MT', pts, s), camada, foraDoPadrao: true });
+    const um = calcularCaso(rede([fora('a', 'CABOMT', [pt(0, 50), pt(40, 50)]), fora('b', 'POSTE', [pt(40, 50), pt(80, 50)], 'existente')]), base([]), [])
+      .avisos.filter((a) => a.codigo === 'CAMADA_FORA_DO_PADRAO');
+    expect(um).toHaveLength(1);
+    expect(um[0].texto).toContain('CABOMT (40 m)');
+    expect(um[0].texto).not.toContain('POSTE');
+    const tirados = calcularCaso(rede([fora('a', 'CABOMT', [pt(0, 50), pt(40, 50)], 'existente'), fora('b', 'POSTE', [pt(40, 50), pt(80, 50)], 'troca')]), base([]), []).avisos;
+    expect(tirados.map((a) => a.codigo)).not.toContain('CAMADA_FORA_DO_PADRAO');
+  });
+
   it('extensão da etiqueta: o trecho dentro da área cresce na mesma proporção do vão', () => {
     // vão desenhado com 100 m, etiqueta 110 m; metade dele dentro da UC: 55 m
     const uc = area('UC Inventada', UC_ESTADUAL, 50, 0, 200, 100);

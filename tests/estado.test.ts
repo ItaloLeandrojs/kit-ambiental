@@ -185,6 +185,20 @@ describe('estado: marcar vãos', () => {
     expect(proximaMarca(v)).toEqual({ tipo: 'MT', situacao: 'novo' });
   });
 
+  it('proximaMarca: vão lido como troca tem a troca no ciclo; os outros não', () => {
+    const lido: Vao = { id: 'v', pts: [[0, 0], [1, 1]], camada: 'C', tipo: 'BT', situacao: 'troca', motivo: '', trocaLida: { tipo: 'BT', retirado: 40 } };
+    const passos: string[] = [];
+    let v = lido;
+    for (let i = 0; i < 5; i++) {
+      const m = proximaMarca(v);
+      v = { ...v, ...m };
+      passos.push(`${m.tipo} ${m.situacao}`);
+    }
+    expect(passos).toEqual(['MT novo', 'BT novo', 'CONJ novo', 'CONJ existente', 'BT troca']);
+    const comum: Vao = { id: 'v', pts: [[0, 0], [1, 1]], camada: 'C', tipo: 'CONJ', situacao: 'existente', motivo: '' };
+    expect(proximaMarca(comum)).toEqual({ tipo: 'MT', situacao: 'novo' });
+  });
+
   it('quem escuta é avisado a cada mudança e para de ser avisado ao sair', async () => {
     const e = await comProjeto();
     let n = 0;

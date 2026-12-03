@@ -26,6 +26,22 @@ describe('lerDxfGeometria', () => {
     ]);
   });
 
+  it('tabela de camadas: cor de cada camada, negativa vira positiva', () => {
+    const bytes = new TextEncoder().encode(texto([
+      ...cabecalho('AC1027'),
+      [0, 'SECTION'], [2, 'TABLES'],
+      [0, 'TABLE'], [2, 'LAYER'],
+      [0, 'LAYER'], [2, 'CABOMT'], [70, 0], [62, 14], [6, 'Continuous'],
+      [0, 'LAYER'], [2, 'APAGADA'], [70, 0], [62, -6], [6, 'Continuous'],
+      [0, 'LAYER'], [2, 'SEMCOR'], [70, 0], [6, 'Continuous'],
+      [0, 'ENDTAB'], [0, 'ENDSEC'],
+      ...entidades([[0, 'LINE'], [8, 'CABOMT'], [10, 0], [20, 0], [11, 10], [21, 0]]),
+    ]));
+    const g = lerDxfGeometria(bytes);
+    expect(g.camadas).toEqual({ CABOMT: 14, APAGADA: 6, SEMCOR: 7 });
+    expect(g.linhas[0].cor).toBeNull();
+  });
+
   it('lê LWPOLYLINE fechada (bulge vira reta) e aberta', () => {
     const dxf = lerDxfGeometria(montar('AC1027', [], [
       [0, 'LWPOLYLINE'], [8, 'A'], [90, 3], [70, 1], [10, 0], [20, 0], [42, 0.5], [10, 10], [20, 0], [10, 10], [20, 10],

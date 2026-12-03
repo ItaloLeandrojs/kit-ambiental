@@ -24,8 +24,8 @@ describe.skipIf(!existsSync(PASTA))('geometria dos DXFs reais', () => {
     expect(dxf.textos.some((t) => t.linhas.some((l) => l.includes('(1)AM035T26')))).toBe(true);
   });
 
-  it('limoeiro (AC1015) lê sem erro', () => {
-    const dxf = ler('limoeiro');
+  it('ac1015 (AC1015) lê sem erro', () => {
+    const dxf = ler('ac1015');
     expect(dxf.versao).toBe('AC1015');
     expect(dxf.linhas.length + dxf.textos.length + dxf.blocos.length).toBeGreaterThan(0);
   });

@@ -72,6 +72,7 @@ export const TEXTOS_MEMORIAL = {
   posteTipo: '{q} de {altura} metros e {daN} daN',
   inicioFim: 'A rede tem início no poste Nº {ini} {coordIni} e fim no poste Nº {fim} {coordFim}.',
   inicioFimSemNumero: 'A rede tem início no poste {tipoIni} {coordIni} e fim no poste {tipoFim} {coordFim}.',
+  trocaCabo: 'A obra prevê também a substituição de {m} metros de condutor no mesmo traçado da rede existente, com a retirada do condutor existente e a instalação do novo nos mesmos postes, sem abertura de novo traçado.',
   inicioFimVazio: 'A rede tem início e fim em [PREENCHER: início e fim da rede].',
   vegetacao: 'Em toda a extensão da obra, {poda} e {supressao}.',
   semPoda: 'não haverá poda simples',

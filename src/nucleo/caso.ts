@@ -329,6 +329,17 @@ export function calcularCaso(rede: Rede, base: BaseAreas, confirmadas: AreaConfi
       comoCorrigir: 'No CAD, confira cada um desses vãos: se a etiqueta estiver errada (ou presa ao vão vizinho), corrija a etiqueta e envie o DXF de novo; se o desenho estiver errado, o número da etiqueta já vale.',
     });
   }
+  // camada fora do padrão que entrou por ir de poste a poste: um aviso por obra, com as camadas e os metros
+  const porCamada = new Map<string, number>();
+  // só os que continuam na conta (rede nova): tirou todos, o aviso some (decisão do Italo, 02/12)
+  for (const v of rede.vaos) if (v.foraDoPadrao && v.situacao === 'novo' && v.tipo !== null) porCamada.set(v.camada, (porCamada.get(v.camada) ?? 0) + metrosDoVao(v));
+  if (porCamada.size) {
+    const lista = [...porCamada].map(([c, m]) => `${c} (${Math.round(m)} m)`).join(', ');
+    avisos.push({
+      nivel: 'amarelo', codigo: 'CAMADA_FORA_DO_PADRAO',
+      texto: TEXTOS.camadaForaDoPadrao.replace('{lista}', lista), comoCorrigir: TEXTOS.comoCamadaForaDoPadrao,
+    });
+  }
   // litoral: qualquer município a até 100 m da rede nova que esteja na lista (a obra pode ficar na divisa)
   const ehLitoral = (nome: string): boolean => MUNICIPIOS_LITORAL.some((m) => semAcento(m) === semAcento(nome));
   const litoralPerto = base.municipios.filter(

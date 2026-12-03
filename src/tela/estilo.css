@@ -193,6 +193,7 @@ svg.mapa .vao { fill: none; stroke-width: 3px; stroke-linejoin: round; pointer-e
 svg.mapa .vao.mt { stroke: var(--mt); }
 svg.mapa .vao.bt { stroke: var(--bt); stroke-width: 2.5px; }
 svg.mapa .vao.conj { stroke: var(--conj); }
+svg.mapa .vao.troca { stroke-dasharray: 8 5; }
 svg.mapa .vao.fora { stroke: var(--existente); stroke-width: 1.5px; }
 svg.mapa .vao.sem-tipo { stroke: var(--amarelo); stroke-width: 3px; stroke-dasharray: 6 4; }
 svg.mapa .toque { fill: none; stroke: transparent; stroke-width: 14px; pointer-events: stroke; cursor: pointer; }
