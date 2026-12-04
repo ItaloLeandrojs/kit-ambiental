@@ -1,5 +1,5 @@
 import { abrirZip, montarZip, type ArquivoZip } from './zip';
-import { percorrerXml } from './xml';
+import { decodificar } from './xml';
 import type { Imagem } from './obra';
 import {
   EMU_POR_TWIP, ESPACO, FONTE_CORPO, FONTE_TITULO, LARGURA_UTIL, LARGURA_UTIL_EMU, MARGEM, PAGINA, SECAO, TAMANHO,
@@ -44,18 +44,25 @@ export function textoDoDocumento(doc: Documento): string {
   return l.filter((x) => x !== '').join('\n');
 }
 
-/** Lê word/document.xml de um .docx: um parágrafo (w:p) por linha, só o texto dos w:t. */
+/** Texto dos w:t de um pedaço de XML do Word, com os espaços (um w:t só de espaço conta). */
+export function textoDosT(xml: string): string {
+  let s = '';
+  for (const m of xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)) s += decodificar(m[1]);
+  return s;
+}
+
+/** Lê word/document.xml de um .docx: um parágrafo (w:p) por linha, só o texto dos w:t (espaços inclusive). */
 export function textoDoDocx(bytes: Uint8Array): string {
   const arq = abrirZip(bytes).find((a) => a.caminho === 'word/document.xml');
   if (!arq) throw new Error('Este arquivo não é um .docx');
   const linhas: string[] = [];
   let atual = '';
-  let dentroT = false;
-  percorrerXml(new TextDecoder().decode(arq.bytes), {
-    abre(nome) { if (nome === 'p') atual = ''; else if (nome === 't') dentroT = true; },
-    fecha(nome) { if (nome === 't') dentroT = false; else if (nome === 'p') linhas.push(atual); },
-    texto(t) { if (dentroT) atual += t; },
-  });
+  const re = /<w:p(?=[\s>/])[^>]*?(\/?)>|<\/w:p>|<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g;
+  for (const m of new TextDecoder().decode(arq.bytes).matchAll(re)) {
+    if (m[2] !== undefined) atual += decodificar(m[2]);
+    else if (m[0] === '</w:p>' || m[1] === '/') { linhas.push(atual); atual = ''; }
+    else atual = '';
+  }
   return linhas.filter((x) => x !== '').join('\n');
 }
 

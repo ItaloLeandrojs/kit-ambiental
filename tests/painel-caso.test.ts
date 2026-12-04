@@ -204,14 +204,19 @@ describe('painel: conferir um zip', () => {
 });
 
 describe('painel: avisos e documentos', () => {
-  it('todo código de aviso do núcleo tem "Por que importa"', () => {
-    const dir = 'src/nucleo/';
+  it('todo código de aviso do núcleo e da tela tem "Por que importa"', () => {
     const codigos = new Set<string>();
-    for (const f of readdirSync(dir)) {
-      if (!f.endsWith('.ts')) continue;
-      for (const m of readFileSync(dir + f, 'utf-8').matchAll(/codigo: '([A-Z_]+)'/g)) codigos.add(m[1]);
+    for (const dir of ['src/nucleo/', 'src/tela/']) {
+      for (const f of readdirSync(dir)) {
+        if (!f.endsWith('.ts')) continue;
+        const txt = readFileSync(dir + f, 'utf-8');
+        // avisos ({ codigo: 'X' }): todos os do núcleo e os da SOP criados na tela (os outros da tela trazem o próprio
+        // "por que"); os itens da conferência também trazem o próprio e ficam de fora
+        for (const m of txt.matchAll(/codigo: '([A-Z_]+)'/g)) if (dir === 'src/nucleo/' || m[1].startsWith('SOP_')) codigos.add(m[1]);
+      }
     }
     expect(codigos.size).toBeGreaterThan(8);
+    expect(codigos.has('SOP_SEM_PLANILHA')).toBe(true);
     for (const c of codigos) expect(PORQUE_AVISO[c], c).toBeTruthy();
   });
 

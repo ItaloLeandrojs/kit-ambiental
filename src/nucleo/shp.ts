@@ -1,10 +1,18 @@
 import type { Geometria, Pt } from './tipos.ts';
 
 export type TipoCamada = 'ponto' | 'linha' | 'poligono';
+/** Campo do .dbf: C = texto, N = número (tamanho e casas decimais como no dBASE). */
+export interface CampoDbf { nome: string; tipo: 'C' | 'N'; tamanho: number; decimais: number }
+/**
+ * Camada para gravar. Sem `campos`, o .dbf tem só o campo Name (o dos kits aprovados). Com `campos` (shapefile da SOP),
+ * o .dbf leva esses campos com os `atributos` de cada feição; `prj` troca o .prj (padrão: UTM 24S dos kits aprovados).
+ */
 export interface CamadaKit {
   nome: string;
   tipo: TipoCamada;
-  feicoes: { name: string; geometria: Geometria[] }[];
+  feicoes: { name: string; geometria: Geometria[]; atributos?: Record<string, string | number> }[];
+  campos?: CampoDbf[];
+  prj?: string;
 }
 
 /** Copiado do .prj de 418 bytes dos kits aprovados. */
@@ -127,18 +135,64 @@ function gravarDbf(nomes: string[]): Uint8Array {
   return out;
 }
 
+// .dbf com os campos pedidos, um registro por feição; texto em UTF-8 (o .cpg diz UTF-8), cortado no tamanho do campo
+function gravarDbfCampos(campos: CampoDbf[], regs: Record<string, string | number>[]): Uint8Array {
+  const tamReg = 1 + campos.reduce((s, f) => s + f.tamanho, 0);
+  const cab = 32 + 32 * campos.length + 1;
+  const out = new Uint8Array(cab + regs.length * tamReg + 1);
+  const v = new DataView(out.buffer);
+  const hoje = new Date();
+  out[0] = 0x03;
+  out[1] = hoje.getFullYear() - 1900;
+  out[2] = hoje.getMonth() + 1;
+  out[3] = hoje.getDate();
+  v.setUint32(4, regs.length, true);
+  v.setUint16(8, cab, true);
+  v.setUint16(10, tamReg, true);
+  campos.forEach((f, i) => {
+    const o = 32 + 32 * i;
+    out.set(new TextEncoder().encode(f.nome.slice(0, 10)), o);
+    out[o + 11] = f.tipo.charCodeAt(0);
+    out[o + 16] = f.tamanho;
+    out[o + 17] = f.decimais;
+  });
+  out[cab - 1] = 0x0d;
+  let o = cab;
+  for (const r of regs) {
+    out.fill(0x20, o, o + tamReg);
+    let p = o + 1;
+    for (const f of campos) {
+      const x = r[f.nome];
+      if (f.tipo === 'N') {
+        const t = typeof x === 'number' && Number.isFinite(x) ? x.toFixed(f.decimais) : '';
+        out.set(new TextEncoder().encode(t.slice(-f.tamanho).padStart(f.tamanho, ' ')), p);
+      } else {
+        const b = new TextEncoder().encode(x === undefined ? '' : String(x));
+        let n = Math.min(b.length, f.tamanho);
+        while (n < b.length && n > 0 && (b[n] & 0xc0) === 0x80) n--; // não corta no meio de um caractere
+        out.set(b.slice(0, n), p);
+      }
+      p += f.tamanho;
+    }
+    o += tamReg;
+  }
+  out[o] = 0x1a;
+  return out;
+}
+
 export function gravarShp(c: CamadaKit): { shp: Uint8Array; shx: Uint8Array; dbf: Uint8Array; prj: string; cpg: 'UTF-8' } {
   const registros: Registro[] = [];
   const nomes: string[] = [];
+  const attrs: Record<string, string | number>[] = [];
   for (const f of c.feicoes) {
     if (c.tipo === 'ponto') {
       const pts = f.geometria.filter((g): g is Extract<Geometria, { t: 'ponto' }> => g.t === 'ponto');
-      if (!pts.length) { registros.push(registroNulo()); nomes.push(f.name); }
-      for (const g of pts) { registros.push(registroPonto(g.p)); nomes.push(f.name); } // um registro por ponto
+      if (!pts.length) { registros.push(registroNulo()); nomes.push(f.name); attrs.push(f.atributos ?? {}); }
+      for (const g of pts) { registros.push(registroPonto(g.p)); nomes.push(f.name); attrs.push(f.atributos ?? {}); } // um registro por ponto
     } else if (c.tipo === 'linha') {
       const partes = f.geometria.flatMap((g) => (g.t === 'linha' && g.pts.length >= 2 ? [g.pts] : []));
       registros.push(partes.length ? registroPartes(3, partes) : registroNulo());
-      nomes.push(f.name);
+      nomes.push(f.name); attrs.push(f.atributos ?? {});
     } else {
       const partes: Pt[][] = [];
       for (const g of f.geometria) {
@@ -148,7 +202,7 @@ export function gravarShp(c: CamadaKit): { shp: Uint8Array; shx: Uint8Array; dbf
         });
       }
       registros.push(partes.length ? registroPartes(5, partes) : registroNulo());
-      nomes.push(f.name);
+      nomes.push(f.name); attrs.push(f.atributos ?? {});
     }
   }
 
@@ -182,7 +236,7 @@ export function gravarShp(c: CamadaKit): { shp: Uint8Array; shx: Uint8Array; dbf
     o += 8 + r.conteudo.length;
   });
 
-  return { shp, shx, dbf: gravarDbf(nomes), prj: PRJ_SIRGAS_24S, cpg: 'UTF-8' };
+  return { shp, shx, dbf: c.campos ? gravarDbfCampos(c.campos, attrs) : gravarDbf(nomes), prj: c.prj ?? PRJ_SIRGAS_24S, cpg: 'UTF-8' };
 }
 
 export interface ShpLido {

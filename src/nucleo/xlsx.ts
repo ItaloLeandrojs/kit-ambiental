@@ -366,13 +366,13 @@ function alargarDimensao(xml: string, col: number, linha: number): string {
   return xml.replace(m[0], `<dimension ref="${ref}"/>`);
 }
 
-function gravarUma(xml: string, ref: string, valor: Valor, formulasTiradas: string[]): string {
+function gravarUma(xml: string, ref: string, valor: Valor, formulasTiradas: string[], estilo: string | null = null): string {
   const r = separarRef(ref);
   if (!r) throw new Error(`Célula inválida: ${ref}`);
   const iDados = xml.indexOf('<sheetData');
   if (iDados < 0) throw new Error('A aba não tem <sheetData>');
   const eDados = fimDaEtiqueta(xml, iDados);
-  if (eDados.sozinha) return gravarUma(`${xml.slice(0, iDados)}<sheetData></sheetData>${xml.slice(eDados.fim)}`, ref, valor, formulasTiradas);
+  if (eDados.sozinha) return gravarUma(`${xml.slice(0, iDados)}<sheetData></sheetData>${xml.slice(eDados.fim)}`, ref, valor, formulasTiradas, estilo);
   const fimDados = xml.indexOf('</sheetData>', eDados.fim);
   const linhas = elementos(xml, eDados.fim, fimDados, 'row');
   const linha = linhas.find((l) => Number(atributo(l.etiqueta, 'r')) === r.linha);
@@ -380,7 +380,7 @@ function gravarUma(xml: string, ref: string, valor: Valor, formulasTiradas: stri
     // linha nova, na ordem das linhas
     const depois = linhas.find((l) => Number(atributo(l.etiqueta, 'r')) > r.linha);
     const onde = depois ? depois.ini : fimDados;
-    return alargarDimensao(`${xml.slice(0, onde)}<row r="${r.linha}">${xmlDaCelula(ref, null, valor)}</row>${xml.slice(onde)}`, r.col, r.linha);
+    return alargarDimensao(`${xml.slice(0, onde)}<row r="${r.linha}">${xmlDaCelula(ref, estilo, valor)}</row>${xml.slice(onde)}`, r.col, r.linha);
   }
   const eLinha = fimDaEtiqueta(xml, linha.ini);
   const etiquetaNova = alargarSpans(eLinha.sozinha ? linha.etiqueta.replace(/\s*\/>$/, '>') : linha.etiqueta, r.col);
@@ -390,12 +390,12 @@ function gravarUma(xml: string, ref: string, valor: Valor, formulasTiradas: stri
   let mioloNovo: string;
   if (atual) {
     if (/<f[\s>/]/.test(miolo.slice(atual.ini, atual.fim))) formulasTiradas.push(ref);
-    mioloNovo = miolo.slice(0, atual.ini) + xmlDaCelula(ref, atributo(atual.etiqueta, 's'), valor) + miolo.slice(atual.fim);
+    mioloNovo = miolo.slice(0, atual.ini) + xmlDaCelula(ref, estilo ?? atributo(atual.etiqueta, 's'), valor) + miolo.slice(atual.fim);
   } else {
     // célula nova, na ordem das colunas
     const depois = celulas.find((c) => (separarRef(atributo(c.etiqueta, 'r') ?? '')?.col ?? 0) > r.col);
     const onde = depois ? depois.ini : miolo.length;
-    mioloNovo = miolo.slice(0, onde) + xmlDaCelula(ref, null, valor) + miolo.slice(onde);
+    mioloNovo = miolo.slice(0, onde) + xmlDaCelula(ref, estilo, valor) + miolo.slice(onde);
   }
   const novo = `${xml.slice(0, linha.ini)}${etiquetaNova}${mioloNovo}</row>${xml.slice(linha.fim)}`;
   return atual ? novo : alargarDimensao(novo, r.col, r.linha);
@@ -416,12 +416,15 @@ function tirarDaCadeia(partes: Map<string, Uint8Array>, refs: string[], idAba: s
   partes.set('xl/calcChain.xml', enc.encode(xml));
 }
 
-/** Grava valores nas células da aba, mantendo o estilo (s) de cada célula. As outras células e partes não mudam. */
-export function gravarCelulas(p: Pasta, aba: string, celulas: Record<string, Valor>): Pasta {
+/**
+ * Grava valores nas células da aba, mantendo o estilo (s) de cada célula. As outras células e partes não mudam.
+ * estilos: o s a usar em algumas células (ex.: copiar o estilo da linha do modelo para as linhas novas).
+ */
+export function gravarCelulas(p: Pasta, aba: string, celulas: Record<string, Valor>, estilos: Record<string, string> = {}): Pasta {
   const caminho = caminhoDaAba(p, aba);
   let xml = dec.decode(p.partes.get(caminho)!);
   const formulas: string[] = [];
-  for (const [ref, valor] of Object.entries(celulas)) xml = gravarUma(xml, ref.toUpperCase(), valor, formulas);
+  for (const [ref, valor] of Object.entries(celulas)) xml = gravarUma(xml, ref.toUpperCase(), valor, formulas, estilos[ref] ?? null);
   const partes = new Map(p.partes);
   partes.set(caminho, enc.encode(xml));
   if (formulas.length) {

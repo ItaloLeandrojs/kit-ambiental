@@ -28,7 +28,7 @@ import { lerXls } from '../nucleo/xls.ts';
 import { dadosVazios, metrosDaRede, postesNovos, validarDados, type DadosObra, type Empresa, type Imagem, type Responsavel } from '../nucleo/obra.ts';
 import type { LerItensPdf, LerPdf } from '../nucleo/pdf-texto.ts';
 import { lerPlanilha, preencherPlanilha, type Planilha } from '../nucleo/planilha.ts';
-import type { Aviso, Nivel, Pt, Rede } from '../nucleo/tipos.ts';
+import type { Aviso, Nivel, Pt, Rede, TipoRede } from '../nucleo/tipos.ts';
 import { acharUcs, camadaUc, situarUc, type CandidatoUc, type SituacaoUc } from '../nucleo/uc.ts';
 import { abrirZip } from '../nucleo/zip.ts';
 import { TEXTOS_CASO_SALVO, TEXTOS_ESTADO_KIT as TK, TEXTOS_GOM } from '../regras/textos-memorial.ts';
@@ -69,6 +69,8 @@ export interface EstadoKit {
   baixarPlanta(): Promise<{ nome: string; bytes: Uint8Array; avisos: Aviso[] }>;
   guardarLogoEnel(i: Imagem | null): Promise<void>;
   baixarPlanilha(): { nome: string; bytes: Uint8Array; avisos: Aviso[] };
+  /** A Planilha Rev.08 do processo da SOP: o modelo guardado na tela da SOP, com a permissão da SOP e o validador (P13, P15). */
+  baixarPlanilhaSop(modelo: { nome: string; bytes: Uint8Array }, validador: string | null, metros?: Partial<Record<TipoRede, number>>): { nome: string; bytes: Uint8Array; avisos: Aviso[] };
   soltarImagens(fs: ImagemSolta[]): void;
   escolherImagem(figura: number, arquivo: string): void; // a imagem vai para a figura; a que estava lá troca de lugar com ela
   soltarArquivos(fs: { nome: string; bytes: Uint8Array }[]): void; mudarPapel(nome: string, papel: Papel | null): void;
@@ -610,6 +612,14 @@ export function criarEstadoKit(base: Estado, deps: { armazem?: Armazem; lerPdf: 
       return preencherPlanilha(planilha.lida, {
         os, caso, rede, dados, empresa: empresa ?? EMPRESA_VAZIA, uc: atual.uc,
         arvores: r.arvores, limpeza: r.limpeza, assinatura: assinatura(), base: areas,
+      });
+    },
+
+    baixarPlanilhaSop(modelo, validador, metros) {
+      const { r, os, caso, rede, areas } = pronto();
+      return preencherPlanilha(lerPlanilha(modelo.bytes, modelo.nome), {
+        os, caso, rede, dados, empresa: empresa ?? EMPRESA_VAZIA, uc: atual.uc,
+        arvores: r.arvores, limpeza: r.limpeza, assinatura: assinatura(), base: areas, sop: { validador, metros },
       });
     },
 

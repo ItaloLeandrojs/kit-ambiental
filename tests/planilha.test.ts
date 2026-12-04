@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { abrirXlsx, gravarCelulas, gravarXlsx, lerCelulas, listaDaCelula, serialDaData } from '../src/nucleo/xlsx';
 import {
-  escolherOpcao, lerLinhaDaObra, lerPlanilha, nomeDaPlanilha, opcaoDoAlvo, preencherPlanilha, revisaoDoNome, valoresDesejados,
+  escolherOpcao, lerLinhaDaObra, lerPlanilha, nomeDaPlanilha, planilhaJaAssinada, opcaoDoAlvo, preencherPlanilha, revisaoDoNome, valoresDesejados,
   type EntradaPlanilha, type Planilha,
 } from '../src/nucleo/planilha';
-import { ERRO_NAO_E_PLANILHA, REGRAS_COLUNAS, SEPARADOR_LISTA } from '../src/regras/planilha';
+import { ERRO_NAO_E_PLANILHA, OPCAO, REGRAS_COLUNAS, SEPARADOR_LISTA } from '../src/regras/planilha';
 import { abrirZip } from '../src/nucleo/zip';
 import { calcularCaso, type AreaConfirmada } from '../src/nucleo/caso';
 import { dadosVazios, metrosDaRede, type DadosObra, type Empresa, type Imagem } from '../src/nucleo/obra';
@@ -404,6 +404,12 @@ describe('preencherPlanilha', () => {
     }
   });
 
+  // T13 (tela 3): a tela da SOP confere a Rev.08 guardada antes de montar o zip
+  it('planilhaJaAssinada: verdadeiro só com imagem nas linhas da assinatura', () => {
+    expect(planilhaJaAssinada(lerPlanilha(planilhaInventada({ linhaCabecalho: 4, assinaturaAntiga: true }), NOME))).toBe(true);
+    expect(planilhaJaAssinada(lerPlanilha(planilhaInventada({ linhaCabecalho: 4 }), NOME))).toBe(false);
+  });
+
   it('sem imagem nas linhas da assinatura, não há o vermelho de planilha já assinada', () => {
     for (const assinatura of [PNG, null]) {
       const r = preencherPlanilha(plan(), entradaEx({ assinatura }));
@@ -450,6 +456,33 @@ describe('valoresDesejados: áreas', () => {
     expect(v.orgaoAreaRede).toEqual(['NÃO SE APLICA']);
     expect(v.permissaoArea).toEqual(['NÃO SE APLICA']);
     expect(v.appRede).toEqual(['NÃO']);
+  });
+
+  it('SOP: permissão e órgão da SOP, juntando com a permissão que já existe, e o validador', () => {
+    const base = casoCom(area(20, 'POLIGONAL EXEMPLO', ['ÁREAS PROTEGIDAS', 'Perímetros Irrigados - DNOCS']));
+    const v = valoresDesejados({ ...base, sop: { validador: 'FULANO EXEMPLO' } });
+    expect(v.permissaoArea).toEqual(['ÁREAS PERÍMETROS IRRIGADOS_FEDERAL_PERMISSÃO', OPCAO.permissaoSop]);
+    expect(v.permissaoOrgao).toEqual(['DNOCS (FEDERAL) - DEPARTAMENTO NACIONAL DE OBRAS CONTRA AS SECAS', OPCAO.orgaoSop]);
+    expect(v.validador).toBe('FULANO EXEMPLO');
+  });
+
+  it('SOP sem outra permissão: só a da SOP (sem "não se aplica"); sem validador, ele fica de fora', () => {
+    const v = valoresDesejados({ ...entradaEx({ confirmadas: [] }), sop: { validador: null } });
+    expect(v.permissaoArea).toEqual([OPCAO.permissaoSop]);
+    expect(v.permissaoOrgao).toEqual([OPCAO.orgaoSop]);
+    expect(v.validador).toBeUndefined();
+    expect(valoresDesejados({ ...entradaEx({ confirmadas: [] }), sop: { validador: '  ' } }).validador).toBeUndefined();
+  });
+
+  // T13 (c): na Rev.08 da SOP os metros são os da ocupação (na transversal, a derivação inteira), com 2 casas, não os da obra toda
+  it('SOP com os metros da ocupação: F/G/H com esses metros e 2 casas; sem eles, os da obra (inteiros)', () => {
+    const base = entradaEx({ confirmadas: [] });
+    const obra = valoresDesejados(base);
+    const v = valoresDesejados({ ...base, sop: { validador: null, metros: { BT: 21.004, MT: 0, CONJ: 0 } } });
+    expect([v.metrosBT, v.metrosMT, v.metrosCONJ]).toEqual([21, 0, 0]);
+    expect(valoresDesejados({ ...base, sop: { validador: null, metros: { BT: 52.3812 } } }).metrosBT).toBe(52.38);
+    expect(valoresDesejados({ ...base, sop: { validador: null, metros: { MT: 7.5 } } }).metrosBT).toBe(0);
+    expect(valoresDesejados({ ...base, sop: { validador: null } }).metrosBT).toBe(obra.metrosBT);
   });
 
   it('com APP na rede, o órgão da área fica para o Excel (município ou SEMACE)', () => {

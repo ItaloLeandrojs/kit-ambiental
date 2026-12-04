@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { avisosFaixa as avisosFaixaTodos, ERRO_DNIT_SEM_UF, ERRO_MALHA_VAZIA, ERRO_TIPO_MALHA, lerMalha, type Malha } from '../src/nucleo/faixa.ts';
+import { avisosFaixa as avisosFaixaTodos, ERRO_DNIT_SEM_UF, ERRO_MALHA_VAZIA, ERRO_TIPO_MALHA, lerMalha, malhaSopSemKm, type Malha } from '../src/nucleo/faixa.ts';
 import { montarZip } from '../src/nucleo/zip.ts';
 import type { Pt, Rede, Vao } from '../src/nucleo/tipos.ts';
 import { deUtm } from '../src/nucleo/utm.ts';
@@ -17,6 +17,31 @@ const eixo = (n: number): Pt[] => [[499900, n], [500200, n]];
 
 const sop = (linhas: { rodovia: string; pts: Pt[] }[]) => bytes(`<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>${linhas.map((l) =>
   `<Placemark><name>trecho</name><ExtendedData><SchemaData><SimpleData name="RODOVIA">${l.rodovia}</SimpleData></SchemaData></ExtendedData><MultiGeometry><LineString><coordinates>${coords(l.pts)}</coordinates></LineString></MultiGeometry></Placemark>`).join('')}</Document></kml>`);
+
+// KML da SOP com todos os atributos do trecho em <SimpleData>
+const kmlSop = (feicoes: Record<string, string>[]) => bytes(`<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>${feicoes.map((f) =>
+  `<Placemark><name>trecho</name><ExtendedData><SchemaData>${Object.entries(f).map(([k, v]) => `<SimpleData name="${k}">${v}</SimpleData>`).join('')}</SchemaData></ExtendedData><MultiGeometry><LineString><coordinates>${coords(eixo(9500020))}</coordinates></LineString></MultiGeometry></Placemark>`).join('')}</Document></kml>`);
+
+describe('malha SOP: trecho', () => {
+  it('malha SOP guarda KM_INI, KM_FINAL, SITUAÇÃO e TIPO_PAV de cada linha', () => {
+    const m = lerMalha(kmlSop([{ RODOVIA: 'CE-999', KM_INI: '10,5', KM_FINAL: '12', 'SITUAÇÃO': 'DUPD', TIPO_PAV: 'PAV' }]), 'SOP.kml');
+    expect(m.linhas[0].trecho).toEqual({ kmIni: 10.5, kmFim: 12, situacao: 'DUPD', pavimento: 'PAV' });
+  });
+  it('aceita SITUACAO sem acento e número com ponto', () => {
+    const m = lerMalha(kmlSop([{ RODOVIA: 'CE-999', KM_INI: '1.25', KM_FINAL: '2.5', SITUACAO: 'SIMPLES', TIPO_PAV: 'LEV' }]), 'SOP.kml');
+    expect(m.linhas[0].trecho).toEqual({ kmIni: 1.25, kmFim: 2.5, situacao: 'SIMPLES', pavimento: 'LEV' });
+  });
+  it('sem KM legível a linha fica sem trecho', () => {
+    const m = lerMalha(kmlSop([{ RODOVIA: 'CE-999', KM_INI: 'x', KM_FINAL: '3' }]), 'SOP.kml');
+    expect(m.linhas[0].trecho).toBeUndefined();
+  });
+  it('malha SOP sem os atributos de km é detectada', () => {
+    expect(malhaSopSemKm({ tipo: 'SOP', nome: 'x', linhas: [{ nome: 'CE-1', pts: [[0, 0], [1, 0]] }] })).toBe(true);
+    const m = lerMalha(kmlSop([{ RODOVIA: 'CE-999', KM_INI: '1', KM_FINAL: '2' }]), 'SOP.kml');
+    expect(malhaSopSemKm(m)).toBe(false);
+    expect(malhaSopSemKm({ tipo: 'DNIT', nome: 'x', linhas: [{ nome: 'BR-1', pts: [[0, 0], [1, 0]] }] })).toBe(false);
+  });
+});
 
 describe('lerMalha', () => {
   it('SOP: nome da linha vem de RODOVIA e as coordenadas ficam em UTM', () => {

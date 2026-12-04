@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { PRIVADOS } from './caminhos.ts';
 import { alvoETolerancia, montarCasoDoKit, type KitGabarito } from './caso-do-kit.ts';
 import { abrirZip } from '../../src/nucleo/zip.ts';
+import { lerCelulas } from '../../src/nucleo/xlsx.ts';
+import { calcularCaso } from '../../src/nucleo/caso.ts';
 import { ROTULO_ASSUNTO } from '../../src/regras/assunto.ts';
 import { escolherOpcao, lerLinhaDaObra, lerPlanilha, preencherPlanilha, revisaoDoNome } from '../../src/nucleo/planilha.ts';
 import { REGRAS_COLUNAS, type Campo } from '../../src/regras/planilha.ts';
@@ -201,5 +203,27 @@ describe.skipIf(REV09 === undefined || !existsSync(GABARITO) || !existsSync(KMZ)
     expect(parte(r.bytes, 'xl/drawings/drawing1.xml')).toEqual(parte(bytes, 'xl/drawings/drawing1.xml'));
     expect(parte(r.bytes, '[Content_Types].xml')).toEqual(parte(bytes, '[Content_Types].xml'));
     expect(abrirZip(r.bytes).filter((a) => a.caminho.startsWith('xl/media/')).length).toBe(abrirZip(bytes).filter((a) => a.caminho.startsWith('xl/media/')).length);
+  }, 120_000);
+});
+
+// ---------- SOP: Rev.08 enviada da obra de paralelismo (a única Rev.08 guardada serve de modelo) ----------
+const PASTA_SOP = join(PRIVADOS, 'sop', 'obra-paralelismo');
+const REV08 = existsSync(PASTA_SOP) ? readdirSync(PASTA_SOP).find((n) => n.startsWith('SOB') && /Rev\.08\.xlsm$/i.test(n)) : undefined;
+
+describe.skipIf(REV08 === undefined)('Planilha Rev.08 preenchida com a permissão da SOP', () => {
+  it('permissão (Z5) e órgão (AA5) saem iguais aos da planilha enviada', () => {
+    const bytes = new Uint8Array(readFileSync(join(PASTA_SOP, REV08!)));
+    const p = lerPlanilha(bytes, REV08!);
+    expect(p.campos.permissaoArea).toBe('Z');
+    expect(p.campos.permissaoOrgao).toBe('AA');
+    const enviadas = lerCelulas(p.pasta, p.aba);
+    const os = REV08!.replace(/^SOB\s+/, '').split('_')[0];
+    const base: BaseAreas = { revisao: '', data: '', areas: [], municipios: [] };
+    const rede = { origem: 'kml' as const, vaos: [], postes: [] };
+    const r = preencherPlanilha(p, { os, caso: calcularCaso(rede, base, []), rede, dados: dadosVazios(), empresa, uc: null, arvores: [], limpeza: [], assinatura: null, base, sop: { validador: null } });
+    const feitas = lerCelulas(lerPlanilha(r.bytes, r.nome).pasta, p.aba);
+    expect(enviadas.get('Z5')).toContain('FAIXA DE DOMÍNIO RODOVIAS ESTADUAIS');
+    expect(feitas.get('Z5')).toBe(enviadas.get('Z5'));
+    expect(feitas.get('AA5')).toBe(enviadas.get('AA5'));
   }, 120_000);
 });

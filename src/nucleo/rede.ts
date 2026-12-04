@@ -2,7 +2,8 @@
 // As medidas são as linhas como estão desenhadas: o site não emenda a folga do símbolo do poste.
 // Ids: vão = v<n>, n = ordem do lado no arquivo, contando todas as camadas (o id não muda ao incluir uma camada);
 // poste = p<n>, n = ordem do INSERT de poste no arquivo.
-import type { CotaDxf, DxfGeo, TextoDxf } from './dxf.ts';
+import type { BlocoDxf, CotaDxf, DxfGeo, TextoDxf } from './dxf.ts';
+import { BLOCOS_POSTE } from '../regras/postes.ts';
 import { G } from './geom.ts';
 import type { Feicao, Poste, Pt, Rede, Situacao, TipoRede, Vao } from './tipos.ts';
 
@@ -430,9 +431,13 @@ function juntarConjugadas(vaos: Vao[]): Vao[] {
   return vaos.filter((v) => !usados.has(v.id)).map((v) => conj.get(v.id) ?? v);
 }
 
+// símbolo de poste: bloco numa camada com POSTE no nome, ou bloco com nome de poste em qualquer camada (03/12/2026)
+const NOMES_POSTE = new Set(BLOCOS_POSTE.map(sem));
+const ehBlocoPoste = (b: BlocoDxf): boolean => sem(b.camada).includes('POSTE') || NOMES_POSTE.has(sem(b.nome));
+
 function postesDoDxf(d: DxfGeo, ls: Lado[]): Poste[] {
   const postes: Poste[] = d.blocos
-    .filter((b) => sem(b.camada).includes('POSTE'))
+    .filter(ehBlocoPoste)
     .map((b, i) => ({ id: `p${i + 1}`, ponto: b.ponto, numero: null, novo: false, coordEscrita: null, etiqueta: null }));
   const simbolos = postes.length;
   let n = simbolos;
@@ -491,7 +496,7 @@ function posteAPoste([a, b]: [Pt, Pt], postes: Pt[], grade: GradePontos): boolea
   return grade.perto(a).some((i) => distP(a, postes[i]) <= TOL_PONTA_POSTE && pb.some((j) => j !== i));
 }
 
-const simbolosDePoste = (d: DxfGeo): Pt[] => d.blocos.filter((b) => sem(b.camada).includes('POSTE')).map((b) => b.ponto);
+const simbolosDePoste = (d: DxfGeo): Pt[] => d.blocos.filter(ehBlocoPoste).map((b) => b.ponto);
 const tipoDoLado = (l: Lado) => tipoDaCamada(l.camada) ?? tipoNoNome(l.camada);
 
 // lados já aceitos, para ver se outro lado os repete (pelas pontas)

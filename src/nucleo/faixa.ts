@@ -9,7 +9,27 @@ import { TEXTOS } from '../regras/textos.ts';
 
 export type TipoMalha = 'DNIT' | 'SOP' | 'FERROVIA';
 /** Linhas já em UTM 24S: é o que vai para o IndexedDB. */
-export interface Malha { tipo: TipoMalha; nome: string; linhas: { nome: string; pts: Pt[] }[] }
+export interface TrechoSop { kmIni: number; kmFim: number; situacao: string; pavimento: string }
+export interface Malha { tipo: TipoMalha; nome: string; linhas: { nome: string; pts: Pt[]; trecho?: TrechoSop }[] }
+
+/** True quando é malha SOP e nenhuma linha traz KM_INI/KM_FINAL (arquivo antigo, sem os atributos do trecho). */
+export function malhaSopSemKm(m: Malha): boolean {
+  return m.tipo === 'SOP' && !m.linhas.some((l) => l.trecho);
+}
+
+/** Número do KML da SOP: aceita vírgula ou ponto decimal; ilegível vira null. */
+function numeroKm(v: string | undefined): number | null {
+  const s = (v ?? '').trim().replace(',', '.');
+  if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+  return Number(s);
+}
+
+function trechoSop(a: Record<string, string>): TrechoSop | undefined {
+  const kmIni = numeroKm(a.KM_INI);
+  const kmFim = numeroKm(a.KM_FINAL);
+  if (kmIni === null || kmFim === null) return undefined;
+  return { kmIni, kmFim, situacao: a['SITUAÇÃO'] ?? a.SITUACAO ?? '', pavimento: a.TIPO_PAV ?? '' };
+}
 
 export const ERRO_TIPO_MALHA = 'Não sei de que órgão é esta malha: o nome do arquivo precisa ter DNIT, SOP ou FERROVIA.';
 export const ERRO_MALHA_VAZIA = 'Não achei nenhuma linha de rodovia ou ferrovia nesta malha. Confira se é o arquivo certo.';
@@ -67,9 +87,10 @@ export function lerMalha(bytes: Uint8Array, nomeArquivo: string, tipo?: TipoMalh
         if (atributos && !descartada() && brutas.length) {
           const nomeLinha = t === 'DNIT' ? (atributos.vl_br ? `BR-${atributos.vl_br}` : nomePlacemark)
             : t === 'SOP' ? (atributos.RODOVIA || nomePlacemark) : nomePlacemark;
+          const trecho = t === 'SOP' ? trechoSop(atributos) : undefined;
           for (const b of brutas) {
             const pts = lerCoordenadas(b);
-            if (pts.length >= 2) linhas.push({ nome: nomeLinha || nomeArquivo, pts });
+            if (pts.length >= 2) linhas.push(trecho ? { nome: nomeLinha || nomeArquivo, pts, trecho } : { nome: nomeLinha || nomeArquivo, pts });
           }
         }
         atributos = null; brutas = []; captura = null;

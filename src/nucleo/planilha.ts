@@ -109,6 +109,9 @@ export function lerPlanilha(bytes: Uint8Array, nome: string): Planilha {
 export interface EntradaPlanilha {
   os: string; caso: Caso; rede: Rede; dados: DadosObra; empresa: Empresa; uc: SituacaoUc | null;
   arvores: Arvore[]; limpeza: Pt[][]; assinatura: Imagem | null;
+  // obra com faixa de domínio estadual (SOP): põe a permissão e o órgão da SOP e o validador. metros: os da ocupação
+  // (dentro da faixa) por tipo de rede; na Rev.08 da SOP eles vão nas colunas de extensão com 2 casas (T13, como as enviadas)
+  sop?: { validador: string | null; metros?: Partial<Record<TipoRede, number>> };
   base?: BaseAreas; // para o tipo de água padrão da APP (açude, lagoa ou rio) quando o projetista não escolheu
 }
 // número, texto (data em aaaa-mm-dd nos CAMPOS_DATA) ou, nas colunas de lista, as opções que valem todas juntas
@@ -193,8 +196,12 @@ export function valoresDesejados(e: EntradaPlanilha): Partial<Record<Campo, Dese
   por('municipio', texto(d.obra.municipio || e.caso.municipio || '')?.toUpperCase());
   por('sed', texto(d.obra.sed));
   if (d.obra.zona) v.zona = [d.obra.zona];
-  const metros = metrosDaRede(e.rede);
-  for (const t of TIPOS) v[CAMPO_METROS[t]] = Math.round(metros[t]);
+  if (e.sop?.metros) {
+    for (const t of TIPOS) v[CAMPO_METROS[t]] = Math.round((e.sop.metros[t] ?? 0) * 100) / 100;
+  } else {
+    const metros = metrosDaRede(e.rede);
+    for (const t of TIPOS) v[CAMPO_METROS[t]] = Math.round(metros[t]);
+  }
 
   // vegetação: poda é SIM/NÃO; supressão de árvore pode ser poda drástica ou corte, e o site não sabe qual
   v.poda = [e.arvores.some((a) => a.intervencao === 'poda') ? OPCAO.sim : OPCAO.nao];
@@ -246,10 +253,14 @@ export function valoresDesejados(e: EntradaPlanilha): Partial<Record<Campo, Dese
   if (e.caso.intervencoes.length === 0) v.orgaoAreaRede = [OPCAO.naoSeAplica];
   else if (apps.length === 0 && ambientais.length === areas.length) por('orgaoAreaRede', todasOuNada(ambientais.map(gestorDaArea)));
   const permissoes = areas.map((a) => PERMISSAO[classeDaArea(a).classe]).filter((p) => p !== undefined);
-  v.permissaoArea = permissoes.length === 0 ? [OPCAO.naoSeAplica] : [...new Set(permissoes.map((p) => p.area))];
-  v.permissaoOrgao = permissoes.length === 0 ? [OPCAO.naoSeAplica] : [...new Set(permissoes.map((p) => p.orgao))];
+  const areasPermissao = permissoes.map((p) => p.area);
+  const orgaosPermissao = permissoes.map((p) => p.orgao);
+  if (e.sop) { areasPermissao.push(OPCAO.permissaoSop); orgaosPermissao.push(OPCAO.orgaoSop); }
+  v.permissaoArea = areasPermissao.length === 0 ? [OPCAO.naoSeAplica] : [...new Set(areasPermissao)];
+  v.permissaoOrgao = orgaosPermissao.length === 0 ? [OPCAO.naoSeAplica] : [...new Set(orgaosPermissao)];
 
-  por('validador', texto(d.planilha.validador));
+  // SOP: o validador vem da própria entrada da SOP; senão, do campo da planilha
+  por('validador', texto(e.sop?.validador ?? '') ?? texto(d.planilha.validador));
   por('cvtFotos', resposta(d.planilha.cvtFotos));
   por('parceira', texto(e.empresa.nome));
   return v;
@@ -331,6 +342,23 @@ function a1ComAssunto(atual: string, assunto: string): string {
 /** "SOB 0000000001_" + o nome original sem o "SOB <dígitos>_" que já estiver na frente. */
 export const nomeDaPlanilha = (os: string, original: string): string => `SOB ${os}_${original.replace(/^SOB\s*\d+\s*_\s*/i, '')}`;
 
+// célula "Assinatura Responsável Técnico" mais de cima (as 3 linhas acima dela recebem a imagem da assinatura)
+function lugarDaAssinatura(p: Planilha): { col: number; linha: number } | null {
+  let onde: { col: number; linha: number } | null = null;
+  for (const [ref, valor] of lerCelulas(p.pasta, p.aba)) {
+    const r = separarRef(ref);
+    if (r && normal(valor) === ROTULO_ASSINATURA && (onde === null || r.linha < onde.linha)) onde = r;
+  }
+  return onde;
+}
+
+/** A planilha já tem uma imagem nas linhas da assinatura (assinatura de outra obra ou de outro responsável). */
+export function planilhaJaAssinada(p: Planilha): boolean {
+  const onde = lugarDaAssinatura(p);
+  return onde !== null && imagensDaAba(p.pasta, p.aba)
+    .some((im) => im.linhaDe <= onde.linha - 1 && im.linhaAte >= onde.linha - LINHAS_DA_ASSINATURA);
+}
+
 /**
  * Preenche a linha da obra, o assunto (A1), o texto curto (linha do cabeçalho + 3) e, se houver, a assinatura nas 3 linhas
  * acima de "Assinatura Responsável Técnico". Nunca chuta: opção sem casamento deixa a célula vazia e sai amarelo.
@@ -399,16 +427,10 @@ export function preencherPlanilha(p: Planilha, e: EntradaPlanilha, separador: st
   }
 
   let pasta: Pasta = gravarCelulas(p.pasta, p.aba, celulas);
-  let onde: { col: number; linha: number } | null = null;
-  for (const [ref, valor] of atuais) {
-    const r = separarRef(ref);
-    if (r && normal(valor) === ROTULO_ASSINATURA && (onde === null || r.linha < onde.linha)) onde = r;
-  }
+  const onde = lugarDaAssinatura(p);
   // planilha guardada já usada: uma imagem nas linhas da assinatura é a assinatura de alguém e iria em todo arquivo.
   // O desenho não é mexido; o vermelho pede a planilha em branco, e a assinatura nova não entra por cima.
-  const ocupada = onde !== null && imagensDaAba(p.pasta, p.aba)
-    .some((im) => im.linhaDe <= onde!.linha - 1 && im.linhaAte >= onde!.linha - LINHAS_DA_ASSINATURA);
-  if (ocupada) {
+  if (planilhaJaAssinada(p)) {
     avisos.push({ nivel: 'vermelho', codigo: 'PLANILHA_JA_ASSINADA', texto: TP.jaAssinada, comoCorrigir: TP.comoJaAssinada });
   } else if (e.assinatura) {
     if (onde && onde.linha > LINHAS_DA_ASSINATURA) {

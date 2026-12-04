@@ -6,7 +6,8 @@ export interface OuvinteXml {
 
 const ENTIDADES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 
-function decodificar(s: string): string {
+/** Troca as entidades do XML (&amp;, &#233; ...) pelos caracteres. */
+export function decodificar(s: string): string {
   if (!s.includes('&')) return s;
   return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-z]+);/g, (todo, e: string) => {
     if (e[0] === '#') {

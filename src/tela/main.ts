@@ -8,8 +8,10 @@ import { ligarGuardarSozinho } from './guardar-sozinho.ts';
 import { criarEstado } from './estado.ts';
 import { criarEstadoKit, type LerModelo } from './estado-kit.ts';
 import { criarMapa, ligarEstradas, type EntradaMapa } from './mapa.ts';
-import { criarStatus } from './painel.ts';
+import { criarStatus, salvarNoNavegador } from './painel.ts';
 import { criarPainelKit } from './painel-kit.ts';
+import { criarPainelSop } from './painel-sop.ts';
+import { guardarSop, lerGuardadosSop } from './guardados-sop.ts';
 import { escalaTexto } from './painel-planta.ts';
 import { lerItensNoNavegador, lerPdfNoNavegador } from './pdf.ts';
 import type { Malha, TipoMalha } from '../nucleo/faixa.ts';
@@ -96,8 +98,25 @@ kit.aoMudar(() => {
 // estradas: busca de novo só quando a obra muda de lugar; resposta de janela velha é ignorada
 ligarEstradas({ ler: entradaDoMapa, aoMudar: (f) => kit.aoMudar(f) }, mapa, (t) => barra.aviso(t), async (janela) => (await carregarBase(janela, buscar, 10000)).arestas);
 
+// processo da SOP (faixa de domínio estadual): aparece só com o aviso FAIXA_DOMINIO de malha SOP; é outro zip (P4)
+const montarSop = async (): Promise<void> => {
+  const sop = criarPainelSop({
+    estado,
+    guardados: await lerGuardadosSop(),
+    aoGuardar: guardarSop,
+    baixar: (nome, bytes) => salvarNoNavegador(nome, bytes, 'application/zip'),
+    obra: () => { const k = kit.ler(); return { municipio: k.dados.obra.municipio, regional: k.dados.regional, empresa: k.empresa?.nome ?? '', uc: k.uc?.ponto ?? null }; },
+    planilhaRev08: (modelo, validador, metros) => kit.baixarPlanilhaSop(modelo, validador, metros),
+    dxf: () => estado.projetoAberto()?.dxf ?? null,
+  });
+  document.getElementById('sop')!.replaceChildren(sop.el);
+  kit.aoMudar(() => sop.atualizar());
+  sop.atualizar();
+};
+
 void (async () => {
   await estado.iniciar();
   await kit.iniciar();
   await guardarSozinho.iniciar();
+  await montarSop();
 })();

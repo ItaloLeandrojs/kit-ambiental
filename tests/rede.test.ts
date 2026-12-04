@@ -193,6 +193,44 @@ describe('postes', () => {
     expect(r.postes).toEqual([{ id: 'p1', ponto: [50, 0], numero: '3', novo: true, coordEscrita: [1, 2], etiqueta: [45, 20] }]);
   });
 
+  // decisão do Italo (03/12/2026): poste pelo nome do bloco em qualquer camada; nos DXF reais da SOP os blocos de poste
+  // ficam na camada da rede (LINHABT)
+  it('bloco de poste pelo nome (PE, PI, ps) na camada LINHABT vira poste', () => {
+    const g: DxfGeo = {
+      ...vazio(),
+      blocos: [
+        { camada: 'LINHABT', nome: 'PE', ponto: [0, 0] },
+        { camada: 'LINHABT', nome: 'PI', ponto: [40, 0] },
+        { camada: 'LINHABT', nome: 'ps', ponto: [80, 0] },
+      ],
+    };
+    expect(proporRedeDxf(g).postes.map((p) => p.ponto)).toEqual([[0, 0], [40, 0], [80, 0]]);
+  });
+
+  it('bloco que não é poste na camada LINHABT não vira poste; na camada POSTE continua valendo', () => {
+    const g: DxfGeo = {
+      ...vazio(),
+      blocos: [
+        { camada: 'LINHABT', nome: 'TE', ponto: [0, 0] },
+        { camada: 'LINHABT', nome: 'amte', ponto: [10, 0] },
+        { camada: 'LINHABT', nome: 'A', ponto: [20, 0] },
+        { camada: 'LINHABT', nome: 'UC À IMPLANTAR 01', ponto: [30, 0] },
+        { camada: 'LINHABT', nome: 'PERIGO', ponto: [40, 0] },
+        { camada: 'POSTE', nome: 'X', ponto: [50, 0] },
+      ],
+    };
+    expect(proporRedeDxf(g).postes.map((p) => p.ponto)).toEqual([[50, 0]]);
+  });
+
+  it('poste pelo nome também conta no poste a poste da camada fora do padrão', () => {
+    const g: DxfGeo = {
+      ...vazio(),
+      blocos: [{ camada: 'LINHABT', nome: 'PE', ponto: [0, 0] }, { camada: 'LINHABT', nome: 'PI', ponto: [40, 0] }],
+      linhas: [linha('CABOMT', [[2, 0], [38, 0]])],
+    };
+    expect(proporRedeDxf(g).vaos.map((v) => [v.camada, v.tipo, v.foraDoPadrao])).toEqual([['CABOMT', 'MT', true]]);
+  });
+
   it('sem símbolo e sem vão a 30 m: o poste nasce no ponto do texto', () => {
     const g: DxfGeo = {
       ...vazio(),

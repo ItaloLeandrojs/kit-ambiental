@@ -44,7 +44,7 @@ code { font-family: var(--fonte-dado); font-size: 12.5px; color: var(--texto-2);
 p { margin: 0; }
 
 /* Painel */
-.painel { background: var(--painel); border-right: 1px solid var(--linha); display: grid; grid-template-rows: auto 1fr; min-height: 0; height: 100vh; }
+.painel { background: var(--painel); border-right: 1px solid var(--linha); display: grid; grid-template-rows: auto 1fr auto; min-height: 0; height: 100vh; }
 .cabeca { padding: 18px 20px 14px; border-bottom: 1px solid var(--linha); }
 .cabeca h1 { font-family: var(--fonte-titulo); font-size: 18px; font-weight: 650; letter-spacing: -0.01em; margin: 0; }
 .cabeca p { margin-top: 2px; color: var(--texto-3); font-size: 12.5px; }
@@ -395,3 +395,31 @@ svg.mapa .uc-miolo { fill: none; stroke: var(--cad); stroke-width: 9px; stroke-l
 /* o retângulo de cada folha no mapa (só com o passo aberto): tracejado, nunca preenchido */
 svg.mapa .folha-quadro { fill: none; stroke: var(--amarelo); stroke-width: 1.5px; stroke-dasharray: 8 5; pointer-events: none; }
 svg.mapa .folha-rotulo { fill: var(--amarelo); font-family: var(--fonte); font-weight: 700; pointer-events: none; paint-order: stroke; stroke: var(--fundo); stroke-width: 3px; }
+/* Processo da SOP: embaixo dos passos, com rolagem própria; some quando a obra não entra em faixa da SOP */
+.sop:not([hidden]) { max-height: 50vh; overflow-y: auto; padding: 0 20px; border-top: 1px solid var(--linha-forte); }
+.sop .titulo-sop { margin: 0; padding: 14px 0; display: grid; grid-template-columns: 24px 1fr; gap: 10px; align-items: center; font-size: 13.5px; font-weight: 600; }
+.sop .titulo-sop small { display: block; font-weight: 400; color: var(--texto-3); font-size: 12px; }
+.sop .dados-sop { margin: 0; display: grid; grid-template-columns: 64px 1fr; gap: 3px 8px; font-size: 12.5px; }
+.sop .dados-sop dt { color: var(--texto-3); }
+.sop .dados-sop dd { margin: 0; }
+.sop select, .sop textarea { font: inherit; font-size: 12.5px; color: var(--texto); background: var(--superficie); border: 1px solid var(--linha-forte); border-radius: var(--raio); }
+.sop select { height: 34px; padding: 0 8px; }
+.sop textarea { width: 100%; padding: 8px 10px; resize: vertical; }
+.sop .soltos-sop { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 12.5px; }
+/* T13: o bloco S cabe na coluna de 340 px (antes, com ele aberto, o painel ia a 382 px e o fim ficava atrás do mapa):
+   nada nele tem largura mínima maior que a coluna; campos, listas e tabela encolhem e o texto quebra */
+.painel { grid-template-columns: minmax(0, 1fr); }
+.sop { min-width: 0; overflow-x: hidden; }
+.sop .corpo, .sop .cartao, .sop .dados-sop dd, .sop .campo > *, .sop .soltos-sop li { min-width: 0; }
+.sop .campo { grid-template-columns: minmax(0, auto) minmax(0, 1fr); }
+.sop .campo label, .sop .dados-sop dd, .sop p, .sop li, .sop code { overflow-wrap: anywhere; }
+.sop select, .sop input { min-width: 0; max-width: 100%; }
+.sop table { table-layout: fixed; }
+.sop th, .sop td { overflow-wrap: break-word; }
+.sop th:nth-child(1), .sop td:nth-child(1) { width: 19%; }
+.sop th:nth-child(3), .sop td:nth-child(3) { width: 25%; }
+.sop th:nth-child(4), .sop td:nth-child(4) { width: 18%; }
+.sop td select { width: 100%; height: 28px; font-size: 11.5px; padding: 0 4px; }
+.sop td .nome-poste { width: 100%; height: 28px; padding: 0 6px; font-family: var(--fonte-dado); font-size: 12px; color: var(--texto); background: var(--superficie); border: 1px solid var(--linha-forte); border-radius: var(--raio); }
+.sop .sit-poste { margin-top: 2px; font-size: 11px; }
+.vermelho-txt { color: var(--vermelho); }

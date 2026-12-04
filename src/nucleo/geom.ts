@@ -115,6 +115,13 @@ export const G = {
     if (ponta === 'redonda') return BufferOp.bufferOp(g, d, segmentos);
     return BufferOp.bufferOp(g, d, new BufferParameters(segmentos, BufferParameters.CAP_FLAT));
   },
+  // buffer de um lado só, ponta reta: d > 0 à esquerda do sentido do desenho, d < 0 à direita
+  engrossaLado: (g: Geo, d: number, segmentos = 16): Geo => {
+    if (j(g).isEmpty()) return vazio();
+    const p = new BufferParameters(segmentos, BufferParameters.CAP_FLAT);
+    p.setSingleSided(true);
+    return BufferOp.bufferOp(g, d, p);
+  },
   simplifica: (g: Geo, tol: number): Geo => (j(g).isEmpty() ? g : TopologyPreservingSimplifier.simplify(g, tol)),
   contorno: (g: Geo): Geo => (j(g).isEmpty() ? vazio() : BoundaryOp.getBoundary(g)),
   // linemerge
