@@ -3,7 +3,7 @@
 // (sop.ts, requerimento.ts, sop-planilhas.ts, sop-kml.ts, zip-sop.ts); aqui só o desenho e o que é da tela.
 // A obra que também é ambiental continua com o zip ambiental no passo de hoje: são dois zips do mesmo caso (P4).
 import {
-  avisoMalhaSemKm, ESTADOS_POSTE, kmTexto, linhasDaPista, metrosDaOcupacao, ocupacoesSop, postesNaFaixa, rotulosDosPostes,
+  avisoCoordenadasDosRotulos, avisoMalhaSemKm, ESTADOS_POSTE, kmTexto, linhasDaPista, metrosDaOcupacao, ocupacoesSop, postesNaFaixa, rotulosDosPostes,
   type Correcao, type EdicaoPoste, type EstadoPoste, type OcupacaoSop, type RotuloPoste,
 } from '../nucleo/sop.ts';
 import { lerPlanilha, planilhaJaAssinada } from '../nucleo/planilha.ts';
@@ -134,12 +134,16 @@ export function criarPainelSop(d: DepsPainelSop): PainelSop {
   // T13: o município do KMZ (o cinza do passo 5b) vale quando os dados da obra não têm outro
   const municipio = (): string => obra().municipio.trim() || d.estado.ler().caso?.municipio?.trim() || '';
   // rótulos dos postes no DXF (coordenada escrita): calculados uma vez por DXF e rede
-  let memoRot: { dxf: DxfGeo | null; rede: Rede; rot: Map<string, RotuloPoste> } | null = null;
-  const rotulos = (rede: Rede): Map<string, RotuloPoste> => {
+  // e o amarelo dos rótulos com a coordenada escrita longe do poste desenhado (04/12)
+  let memoRot: { dxf: DxfGeo | null; rede: Rede; rot: Map<string, RotuloPoste>; aviso: Aviso | null } | null = null;
+  const lerRotulosDoDxf = (rede: Rede) => {
     const dxf = d.dxf?.() ?? null;
-    if (!memoRot || memoRot.dxf !== dxf || memoRot.rede !== rede) memoRot = { dxf, rede, rot: dxf ? rotulosDosPostes(dxf.textos, rede.postes) : new Map() };
-    return memoRot.rot;
+    if (!memoRot || memoRot.dxf !== dxf || memoRot.rede !== rede) {
+      memoRot = { dxf, rede, rot: dxf ? rotulosDosPostes(dxf.textos, rede.postes) : new Map(), aviso: dxf ? avisoCoordenadasDosRotulos(dxf.textos, rede.postes) : null };
+    }
+    return memoRot;
   };
+  const rotulos = (rede: Rede): Map<string, RotuloPoste> => lerRotulosDoDxf(rede).rot;
   const postesDe = (rede: Rede, o: OcupacaoSop) =>
     postesNaFaixa(rede, o, plataformaDe(o.rodovia), { rotulos: rotulos(rede), edicoes: correcoes[o.rodovia]?.postes });
   // T13 (tela 3): a Rev.08 guardada já assinada trava o botão antes do zip (calculado uma vez por arquivo guardado)
@@ -425,6 +429,7 @@ export function criarPainelSop(d: DepsPainelSop): PainelSop {
     return [
       h('p', { class: 'ajuda' }, 'A rede nova entra na faixa de domínio de rodovia estadual: o processo de permissão da SOP é outro zip, separado do zip ambiental.'),
       semKm ? blocoAviso(semKm) : null,
+      o && r.rede && lerRotulosDoDxf(r.rede).aviso ? blocoAviso(lerRotulosDoDxf(r.rede).aviso!) : null,
       // o aviso da faixa (passo 5) olha até LARGURA_FAIXA.SOP (35 m) do eixo; a ocupação usa a largura da faixa da SOP
       // (20 m na pista simples, 30 m na dupla): entre as duas a rede passa perto, mas não entra na faixa
       !semKm && ocs.length === 0 ? h('p', { class: 'amarelo-txt', role: 'status' },

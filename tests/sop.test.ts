@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Malha } from '../src/nucleo/faixa.ts';
-import { avisoMalhaSemKm, kmTexto, linhasDaPista, metrosDaOcupacao, ocupacoesSop, postesNaFaixa, rotulosDosPostes, type OcupacaoSop } from '../src/nucleo/sop.ts';
+import { avisoCoordenadasDosRotulos, avisoMalhaSemKm, kmTexto, linhasDaPista, metrosDaOcupacao, ocupacoesSop, postesNaFaixa, rotulosDosPostes, type OcupacaoSop } from '../src/nucleo/sop.ts';
 import type { LinhaDxf, TextoDxf } from '../src/nucleo/dxf.ts';
 import type { Pt, Rede, TipoRede, Vao } from '../src/nucleo/tipos.ts';
 import { PORQUE_AVISO } from '../src/regras/textos.ts';
@@ -565,9 +565,73 @@ describe('nome e situação dos postes', () => {
       ['P7', 'A IMPLANTAR', 'A IMPLANTAR 600/12 M4'],
     ]);
   });
-  it('coordenada escrita a mais de 3 m do poste não vale (rótulo de outro poste)', () => {
-    const rot = rotulosDosPostes([texto(['(1)600/12 M4', '304,9'])], r.postes);
+  it('coordenada escrita a mais de 10 m do poste não vale (rótulo de outro poste)', () => {
+    const rot = rotulosDosPostes([texto(['(1)600/12 M4', '312,9'])], r.postes);
     expect(rot.size).toBe(0);
+  });
+
+  // 04/12: rótulo em pedaços soltos (OS de teste com o nome no círculo, o tipo numa linha e a coordenada embaixo, cada um
+  // um texto) e coordenada escrita até 10 m do poste (decisão do Italo: liga só quando não há dúvida, com aviso amarelo)
+  describe('rótulo em pedaços e coordenada até 10 m', () => {
+    const solto = (linhas: string[], ponto: Pt, camada = '0'): TextoDxf => ({ camada, linhas, ponto, cor: null });
+    // um rótulo como no CAD: coordenada embaixo, o tipo 3,3 m acima e o nome 6,4 m acima (posição do texto: [x, y])
+    const pedacos = (coord: string, tipo: string, nome: string, x: number, y: number): TextoDxf[] => [
+      solto([coord], [x, y], 'coords1'), solto([tipo], [x - 0.2, y + 3.3]), solto([nome], [x + 0.2, y + 6.4], 'mapa'),
+    ];
+    it('junta coordenada, tipo e nome soltos perto um do outro; o engaste de duas letras (MB3) entra no tipo', () => {
+      const rot = rotulosDosPostes(pedacos('(0340,9)', '(1)600/12 MB3.3 A°93', 'P36', 0, 500), r.postes);
+      expect(rot.get('b')).toEqual({ nome: 'P36', estado: 'A IMPLANTAR', tipo: '600/12 MB3' });
+    });
+    it('cada pedaço vai para a coordenada mais perto (dois rótulos lado a lado)', () => {
+      const rot = rotulosDosPostes([...pedacos('(0300,9)', '(1)600/12 MB1', 'P1', 0, 500), ...pedacos('(0380,9)', '(1)600/12 NB1', 'P3', 12, 500)], r.postes);
+      expect([rot.get('a')?.nome, rot.get('a')?.tipo, rot.get('c')?.nome, rot.get('c')?.tipo]).toEqual(['P1', '600/12 MB1', 'P3', '600/12 NB1']);
+    });
+    it('pedaço longe (mais de 15 m) da coordenada não entra', () => {
+      const rot = rotulosDosPostes([solto(['(0340,9)'], [0, 500], 'coords1'), solto(['P9'], [0, 520], 'mapa')], r.postes);
+      expect(rot.get('b')?.nome).toBeUndefined();
+    });
+    it('coordenada escrita a 5 m do poste, sem outro poste perto: liga', () => {
+      const rot = rotulosDosPostes(pedacos('(0345,9)', '(1)600/12 MB1', 'P8', 0, 500), r.postes);
+      expect(rot.get('b')?.nome).toBe('P8');
+    });
+    it('dois postes a até 10 m da coordenada escrita: não liga nenhum (dúvida)', () => {
+      const perto = [poste('x', [0, 0]), poste('y', [8, 0])];
+      expect(rotulosDosPostes(pedacos('(4,1)', '(1)600/12 MB1', 'P5', 0, 500), perto).size).toBe(0);
+    });
+    it('a mesma coordenada escrita em dois rótulos (a mais de 3 m): não liga nenhum', () => {
+      const rot = rotulosDosPostes([...pedacos('(0345,9)', '(1)600/12 MB1', 'P37', 0, 500), ...pedacos('(0345,9)', '(1)600/12 MB1', 'P38', 0, 600)], r.postes);
+      expect(rot.size).toBe(0);
+    });
+    it('até 3 m continua como antes: o mais perto liga, mesmo com outro poste a menos de 10 m', () => {
+      const perto = [poste('x', [0, 0]), poste('y', [8, 0])];
+      expect(rotulosDosPostes(pedacos('(1,0)', '(1)600/12 MB1', 'P5', 0, 500), perto).get('x')?.nome).toBe('P5');
+    });
+    it('coordenada sem rótulo (LOCAL DA OBRA) não toma o lugar do rótulo do poste', () => {
+      const rot = rotulosDosPostes([solto(['0340,9'], [0, 400], 'LOCAL_DA_OBRA'), ...pedacos('(0340,9)', '(1)600/12 MB1', 'P2', 0, 500)], r.postes);
+      expect(rot.get('b')?.nome).toBe('P2');
+    });
+    it('aviso amarelo com os rótulos cuja coordenada escrita fica a mais de 3 m do poste desenhado', () => {
+      const textos = [
+        ...pedacos('(0345,9)', '(1)600/12 MB1', 'P8', 0, 500),
+        ...pedacos('(0380,3709)', '(1)600/12 MB1', 'P13', 0, 600),
+        ...pedacos('(0300,9)', '(1)600/12 MB1', 'P1', 0, 700),
+        solto(['0302,30'], [0, 800], 'TEXTO'),
+      ];
+      const a = avisoCoordenadasDosRotulos(textos, r.postes);
+      expect(a?.nivel).toBe('amarelo');
+      expect(a?.codigo).toBe('SOP_COORD_ROTULO');
+      expect(a?.texto).toContain('P8 (5,00 m)');
+      expect(a?.texto).toContain('P13 (3,70 km)');
+      expect(a?.texto).not.toContain('P1 ');
+      expect(PORQUE_AVISO.SOP_COORD_ROTULO).toBeTruthy();
+      expect(avisoCoordenadasDosRotulos(pedacos('(0300,9)', '(1)600/12 MB1', 'P1', 0, 700), r.postes)).toBeNull();
+    });
+    it('aviso também quando dois rótulos de nomes diferentes têm a mesma coordenada escrita (mesmo perto do poste)', () => {
+      const textos = [...pedacos('(0300,9)', '(1)600/12 MB1', 'P33', 0, 500), ...pedacos('(0300,9)', '(1)600/12 MB1', 'P34', 0, 600)];
+      expect(avisoCoordenadasDosRotulos(textos, r.postes)?.texto).toContain('P33 e P34 com a mesma coordenada (300,9)');
+      // a mesma etiqueta copiada duas vezes (mesmo nome) não é erro
+      expect(avisoCoordenadasDosRotulos([...pedacos('(0300,9)', '(1)600/12 MB1', 'P1', 0, 500), ...pedacos('(0300,9)', '(1)600/12 MB1', 'P1', 0, 600)], r.postes)).toBeNull();
+    });
   });
   it('o projetista corrige o nome e a situação de cada poste; o nome repetido do automático pula', () => {
     const { postes } = postesNaFaixa(r, o(), 6, { edicoes: { b: { nome: 'P0', estado: 'TROCA' }, c: { estado: 'A IMPLANTAR' }, a: { nome: 'P2' } } });

@@ -776,10 +776,17 @@ export interface RotuloPoste { nome?: string; estado?: EstadoPoste; tipo?: strin
 
 // m: coordenada escrita no rótulo até o centro do poste (as escritas são arredondadas ao metro; nas obras enviadas, até 1,4 m)
 const TOL_COORD_ROTULO = 3;
+// m: até aqui o rótulo ainda liga, mas só sem dúvida: um poste só a essa distância e a coordenada escrita em um rótulo só
+// (04/12, decisão do Italo: numa obra de teste a coordenada escrita ficou a 4,9 e 5,2 m do poste desenhado)
+const TOL_COORD_ROTULO_LONGE = 10;
+// m: pedaço solto (tipo do poste, nome) até a coordenada do rótulo, quando cada um é um texto no CAD. Na obra de teste o
+// tipo fica 3,3 m acima da coordenada e o nome 6,4 m; nos rótulos de poste existente, até 14,8 m
+const PERTO_PEDACO = 15;
 // (a coordenada do poste em UTM: o x pode vir com o 0 na frente, "0412345"; só números inteiros, sem casa decimal)
 const RE_COORD_ROTULO = /^\(?\s*(\d{1,7})\s*[,;]\s*(\d{1,7})\s*\)?$/;
-// tipo do poste: (prefixo) altura/esforço e o engaste de letra e número ("600/12 N1", "1000/12 M2", "600/10,5 N1")
-const RE_TIPO_POSTE = /^(?:\((\d)\))?\s*(\d{3,4}\/\d{1,2}(?:[,.]\d)?)(?:\s+([A-Z]\d)(?![A-Z0-9]))?/i;
+// tipo do poste: (prefixo) altura/esforço e o engaste de uma ou duas letras e número ("600/12 N1", "1000/12 M2",
+// "600/10,5 N1", "600/12 MB3")
+const RE_TIPO_POSTE = /^(?:\((\d)\))?\s*(\d{3,4}\/\d{1,2}(?:[,.]\d)?)(?:\s+([A-Z]{1,2}\d)(?![A-Z0-9]))?/i;
 const RE_NOME_POSTE = /^P[O0]?\d{1,3}$/i;
 const RE_TRAFO = /^TR\d|KVA/i;
 
@@ -803,21 +810,102 @@ function lerRotulo(linhas: string[]): RotuloPoste {
   return r;
 }
 
-/** Rótulos do DXF ligados aos postes pela coordenada escrita neles (até 3 m do poste), por id do poste. */
-export function rotulosDosPostes(textos: TextoDxf[], postes: Poste[]): Map<string, RotuloPoste> {
-  const r = new Map<string, RotuloPoste>();
+/** Um rótulo do DXF: a coordenada escrita (q), as linhas dele (com os pedaços soltos juntados) e o poste mais perto de q. */
+interface RotuloLido { q: Pt; chave: string; rot: RotuloPoste; poste: Poste | null; d: number; perto: number }
+
+const temConteudo = (r: RotuloPoste): boolean => Object.keys(r).length > 0;
+const ehPedaco = (t: TextoDxf): boolean =>
+  !t.linhas.some((l) => RE_COORD_ROTULO.test(l.trim())) && t.linhas.some((l) => RE_TIPO_POSTE.test(l.trim()) || RE_NOME_POSTE.test(l.trim()));
+
+/**
+ * Os rótulos do DXF. Rótulo = texto com a coordenada escrita. Quando o texto é só a coordenada, os pedaços soltos (texto
+ * com o tipo do poste ou o nome, sem coordenada) a até PERTO_PEDACO entram nele; cada pedaço vai para a coordenada mais perto.
+ */
+function lerRotulos(textos: TextoDxf[], postes: Poste[]): RotuloLido[] {
+  const coords: { t: TextoDxf; q: Pt; linhas: string[]; so: boolean }[] = [];
   for (const t of textos) {
-    for (const l of t.linhas) {
-      const m = RE_COORD_ROTULO.exec(l.trim());
-      if (!m) continue;
-      const q: Pt = [Number(m[1]), Number(m[2])];
-      let melhor: Poste | null = null, dm = TOL_COORD_ROTULO;
-      for (const p of postes) { const d = distP(p.ponto, q); if (d <= dm) { melhor = p; dm = d; } }
-      if (melhor && !r.has(melhor.id)) r.set(melhor.id, lerRotulo(t.linhas));
-      break;
+    const l = t.linhas.find((x) => RE_COORD_ROTULO.test(x.trim()));
+    if (!l) continue;
+    const m = RE_COORD_ROTULO.exec(l.trim())!;
+    coords.push({ t, q: [Number(m[1]), Number(m[2])], linhas: [...t.linhas], so: t.linhas.length === 1 });
+  }
+  const sos = coords.filter((c) => c.so);
+  if (sos.length) {
+    for (const t of textos) {
+      if (!ehPedaco(t)) continue;
+      let dono: (typeof coords)[number] | null = null, dm = PERTO_PEDACO;
+      for (const c of sos) { const d = distP(c.t.ponto, t.ponto); if (d <= dm) { dono = c; dm = d; } }
+      if (dono) dono.linhas.push(...t.linhas);
     }
   }
+  return coords.map((c) => {
+    let poste: Poste | null = null, d = Infinity, perto = 0;
+    for (const p of postes) {
+      const e = distP(p.ponto, c.q);
+      if (e <= TOL_COORD_ROTULO_LONGE) perto++;
+      if (e < d) { poste = p; d = e; }
+    }
+    return { q: c.q, chave: `${c.q[0]},${c.q[1]}`, rot: lerRotulo(c.linhas), poste, d, perto };
+  });
+}
+
+/**
+ * Rótulos do DXF ligados aos postes pela coordenada escrita neles, por id do poste. Até 3 m do poste liga ao mais perto;
+ * de 3 a 10 m só sem dúvida (um poste só até 10 m, a coordenada escrita em um rótulo só, poste ainda sem rótulo).
+ * Rótulo sem nada além da coordenada (ex.: LOCAL DA OBRA) não toma o lugar de um rótulo com o tipo ou o nome.
+ */
+export function rotulosDosPostes(textos: TextoDxf[], postes: Poste[]): Map<string, RotuloPoste> {
+  const r = new Map<string, RotuloPoste>();
+  const lidos = lerRotulos(textos, postes);
+  for (const l of lidos) {
+    if (!l.poste || l.d > TOL_COORD_ROTULO) continue;
+    const ja = r.get(l.poste.id);
+    if (!ja || (!temConteudo(ja) && temConteudo(l.rot))) r.set(l.poste.id, l.rot);
+  }
+  const vezes = new Map<string, number>();
+  for (const l of lidos) if (temConteudo(l.rot)) vezes.set(l.chave, (vezes.get(l.chave) ?? 0) + 1);
+  for (const l of lidos) {
+    if (!l.poste || l.d <= TOL_COORD_ROTULO || l.d > TOL_COORD_ROTULO_LONGE || !temConteudo(l.rot)) continue;
+    if (l.perto !== 1 || (vezes.get(l.chave) ?? 0) > 1 || r.has(l.poste.id)) continue;
+    r.set(l.poste.id, l.rot);
+  }
   return r;
+}
+
+const distTexto = (d: number): string => (d >= 1000 ? `${numBr(d / 1000)} km` : `${numBr(d)} m`);
+
+/**
+ * Amarelo: rótulos do DXF (com o tipo ou o nome do poste) cuja coordenada escrita fica a mais de 3 m do poste desenhado.
+ * A relação usa a posição do desenho, mas o CAD que vai para a SOP mostra a coordenada escrita.
+ */
+export function avisoCoordenadasDosRotulos(textos: TextoDxf[], postes: Poste[]): Aviso | null {
+  if (!postes.length) return null;
+  const lidos = lerRotulos(textos, postes).filter((l) => temConteudo(l.rot));
+  const longe = lidos.filter((l) => l.d > TOL_COORD_ROTULO);
+  // a mesma coordenada escrita em rótulos de nomes diferentes: um deles está errado (a cópia do mesmo rótulo não conta)
+  const nomesPor = new Map<string, string[]>();
+  for (const l of lidos) {
+    if (!l.rot.nome) continue;
+    const n = nomesPor.get(l.chave) ?? [];
+    if (!n.includes(l.rot.nome)) nomesPor.set(l.chave, [...n, l.rot.nome]);
+  }
+  const repetidas = [...nomesPor].filter(([, n]) => n.length > 1);
+  if (!longe.length && !repetidas.length) return null;
+  const partes: string[] = [];
+  if (longe.length) {
+    const lista = longe.map((l) => `${l.rot.nome ?? `(${l.chave})`} (${distTexto(l.d)})`);
+    partes.push(`${longe.length > 1 ? `${longe.length} rótulos de poste no CAD têm` : 'Um rótulo de poste no CAD tem'} a coordenada escrita longe do poste desenhado: ${lista.join(', ')}`);
+  }
+  if (repetidas.length) {
+    const lista = repetidas.map(([chave, n]) => `${n.slice(0, -1).join(', ')} e ${n[n.length - 1]} com a mesma coordenada (${chave})`);
+    partes.push(`${longe.length ? 'r' : 'R'}ótulos com a coordenada repetida: ${lista.join('; ')}`);
+  }
+  return {
+    nivel: 'amarelo',
+    codigo: 'SOP_COORD_ROTULO',
+    texto: partes.join('; '),
+    comoCorrigir: `Confira a coordenada escrita nesses rótulos no CAD. Até ${TOL_COORD_ROTULO_LONGE} m, sem outro poste perto, o site ligou o rótulo ao poste mais perto; os outros ficaram com o nome automático: digite o nome na tabela dos postes.`,
+  };
 }
 
 /** Texto da situação na relação, como nas relações enviadas. */
